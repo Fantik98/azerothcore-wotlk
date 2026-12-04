@@ -1186,8 +1186,13 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
         return false;
     }
 
+    // WoW+Allods: Allods-subclass flag, sent to the client as customize+race flags (see client CharacterSelect.lua)
+    bool allodsChar = false;
+    if (QueryResult subclassResult = CharacterDatabase.Query("SELECT `subclass` FROM `character_subclass` WHERE `guid` = {}", guidLow))
+        allodsChar = (*subclassResult)[0].Get<uint8>() == 1;
+
     *data << guid;
-    *data << fields[1].Get<std::string>();                          // name
+    *data << fields[1].Get<std::string>();                                       // name
     *data << uint8(plrRace);                                 // race
     *data << uint8(plrClass);                                // class
     *data << uint8(gender);                                  // gender
@@ -1250,6 +1255,8 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
         *data << uint32(CHAR_CUSTOMIZE_FLAG_FACTION);
     else if (atLoginFlags & AT_LOGIN_CHANGE_RACE)
         *data << uint32(CHAR_CUSTOMIZE_FLAG_RACE);
+    else if (allodsChar)
+        *data << uint32(CHAR_CUSTOMIZE_FLAG_CUSTOMIZE | CHAR_CUSTOMIZE_FLAG_RACE);
     else
         *data << uint32(CHAR_CUSTOMIZE_FLAG_NONE);
 
@@ -3159,8 +3166,163 @@ void Player::SendLearnPacket(uint32 spellId, bool learn)
     }
 }
 
+// WoW+Allods: WoW spell -> Allods copy, loaded once from acore_world.allods_spell_swap
+uint32 Player::GetAllodsSpell(uint32 spellId) const
+{
+    if (!m_allodsSubclass)
+        return spellId;
+
+    static std::unordered_map<uint32, uint32> const swapMap = []()
+    {
+        std::unordered_map<uint32, uint32> map;
+        if (QueryResult result = WorldDatabase.Query("SELECT `spell_wow`, `spell_allods` FROM `allods_spell_swap`"))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                map[fields[0].Get<uint32>()] = fields[1].Get<uint32>();
+            } while (result->NextRow());
+        }
+        LOG_INFO("server.loading", ">> WoW+Allods: loaded {} spell swaps", map.size());
+        return map;
+    }();
+
+    auto itr = swapMap.find(spellId);
+    return itr != swapMap.end() ? itr->second : spellId;
+}
+
+// WoW+Allods: «Атака» variants (must match make_attack.py and allods_spells.cpp)
+static constexpr uint32 ALLODS_ATTACK_FIST     = 90100;
+static constexpr uint32 ALLODS_ATTACK_SWORD    = 90101;
+static constexpr uint32 ALLODS_ATTACK_STAFF    = 90102;
+static constexpr uint32 ALLODS_ATTACK_HAMMER   = 90103;
+static constexpr uint32 ALLODS_ATTACK_DAGGER   = 90104;
+static constexpr uint32 ALLODS_ATTACK_KNUCKLES = 90105;
+static constexpr uint32 ALLODS_ATTACK_AXE      = 90106;
+static constexpr uint32 ALLODS_SHOT_BOW        = 90110;
+static constexpr uint32 ALLODS_SHOT_CROSSBOW   = 90111;
+static constexpr std::array<uint32, 7> ALLODS_MELEE_ATTACKS = { ALLODS_ATTACK_FIST, ALLODS_ATTACK_SWORD, ALLODS_ATTACK_STAFF,
+    ALLODS_ATTACK_HAMMER, ALLODS_ATTACK_DAGGER, ALLODS_ATTACK_KNUCKLES, ALLODS_ATTACK_AXE };
+static constexpr std::array<uint32, 2> ALLODS_RANGED_ATTACKS = { ALLODS_SHOT_BOW, ALLODS_SHOT_CROSSBOW };
+// WoW auto-attack spells that Allods characters must not have: Auto Attack, Auto Shot, Shoot (wand)
+static constexpr std::array<uint32, 3> ALLODS_NO_AUTO_ATTACK = { 6603, 75, 5019 };
+
+// Keeps exactly one spell of the group known. wanted == 0: keep the current one (or learn the first if none).
+// A change is silent: the client gets SMSG_SUPERCEDED_SPELL, which swaps the spellbook entry and action bar buttons in place.
+template <std::size_t N>
+static void AllodsSetAttackVariant(Player* player, std::array<uint32, N> const& group, uint32 wanted)
+{
+    uint32 current = 0;
+    for (uint32 id : group)
+        if (player->HasSpell(id))
+        {
+            if (!current)
+                current = id;
+            else if (id != wanted)
+                player->removeSpell(id, SPEC_MASK_ALL, false, true); // cleanup of duplicates
+        }
+
+    if (!wanted)
+        wanted = current ? current : group[0];
+    if (current == wanted)
+        return;
+
+    if (!current)
+    {
+        player->learnSpell(wanted);
+        return;
+    }
+
+    player->_addSpell(wanted, SPEC_MASK_ALL, false, false, false);
+    for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
+        if (ActionButton const* ab = player->GetActionButton(button))
+            if (ab->GetType() == ACTION_BUTTON_SPELL && ab->GetAction() == current)
+                player->addActionButton(button, wanted, ACTION_BUTTON_SPELL);
+    player->removeSpell(current, SPEC_MASK_ALL, false, false);
+
+    WorldPacket data(SMSG_SUPERCEDED_SPELL, 4 + 4);
+    data << uint32(current);
+    data << uint32(wanted);
+    player->SendDirectMessage(&data);
+}
+
+void Player::AllodsUpdateAttackSpells()
+{
+    if (!m_allodsSubclass)
+        return;
+
+    uint32 melee = ALLODS_ATTACK_FIST;
+    if (Item* item = GetUseableItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto->Class == ITEM_CLASS_WEAPON)
+        {
+            switch (proto->SubClass)
+            {
+                case ITEM_SUBCLASS_WEAPON_SWORD:
+                case ITEM_SUBCLASS_WEAPON_SWORD2:  melee = ALLODS_ATTACK_SWORD;    break;
+                case ITEM_SUBCLASS_WEAPON_STAFF:
+                case ITEM_SUBCLASS_WEAPON_POLEARM:
+                case ITEM_SUBCLASS_WEAPON_SPEAR:   melee = ALLODS_ATTACK_STAFF;    break;
+                case ITEM_SUBCLASS_WEAPON_MACE:
+                case ITEM_SUBCLASS_WEAPON_MACE2:   melee = ALLODS_ATTACK_HAMMER;   break;
+                case ITEM_SUBCLASS_WEAPON_DAGGER:  melee = ALLODS_ATTACK_DAGGER;   break;
+                case ITEM_SUBCLASS_WEAPON_FIST:    melee = ALLODS_ATTACK_KNUCKLES; break;
+                case ITEM_SUBCLASS_WEAPON_AXE:
+                case ITEM_SUBCLASS_WEAPON_AXE2:    melee = ALLODS_ATTACK_AXE;      break;
+                default:                           break; // fishing pole, misc... -> fist
+            }
+        }
+    }
+    AllodsSetAttackVariant(this, ALLODS_MELEE_ATTACKS, melee);
+
+    // no auto-attack mechanics at all: remove WoW Auto Attack / Auto Shot / wand Shoot if still known
+    for (uint32 id : ALLODS_NO_AUTO_ATTACK)
+        if (HasSpell(id))
+            removeSpell(id, SPEC_MASK_ALL, false, true);
+
+    // «Дальняя атака» only for archers and warriors (Allods subclasses of Hunter and Warrior)
+    if (getClass() != CLASS_HUNTER && getClass() != CLASS_WARRIOR)
+    {
+        for (uint32 id : ALLODS_RANGED_ATTACKS)
+            if (HasSpell(id))
+                removeSpell(id, SPEC_MASK_ALL, false, true);
+        return;
+    }
+
+    uint32 ranged = 0; // no bow/crossbow/gun: keep the current button (it is unusable without a ranged weapon)
+    if (Item* item = GetUseableItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED))
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto->Class == ITEM_CLASS_WEAPON)
+        {
+            if (proto->SubClass == ITEM_SUBCLASS_WEAPON_BOW)
+                ranged = ALLODS_SHOT_BOW;
+            else if (proto->SubClass == ITEM_SUBCLASS_WEAPON_CROSSBOW || proto->SubClass == ITEM_SUBCLASS_WEAPON_GUN)
+                ranged = ALLODS_SHOT_CROSSBOW;
+        }
+    }
+    AllodsSetAttackVariant(this, ALLODS_RANGED_ATTACKS, ranged);
+}
+
+// Called when a weapon is (un)equipped; runs on the next update, when the item is really in / out of its slot
+void Player::AllodsScheduleAttackUpdate()
+{
+    if (!m_allodsSubclass || !IsInWorld() || m_allodsAttackUpdatePending)
+        return;
+
+    m_allodsAttackUpdatePending = true;
+    m_Events.AddEventAtOffset([this]()
+    {
+        m_allodsAttackUpdatePending = false;
+        AllodsUpdateAttackSpells();
+    }, 0ms);
+}
+
 bool Player::addSpell(uint32 spellId, uint8 addSpecMask, bool updateActive, bool temporary /*= false*/, bool learnFromSkill /*= false*/)
 {
+    spellId = GetAllodsSpell(spellId); // WoW+Allods
+
     if (!_addSpell(spellId, addSpecMask, temporary, learnFromSkill))
         return false;
 
@@ -3249,6 +3411,12 @@ bool Player::CheckSkillLearnedBySpell(uint32 spellId)
 bool Player::_addSpell(uint32 spellId, uint8 addSpecMask, bool temporary, bool learnFromSkill /*= false*/,
     bool sendPacket /*= true*/)
 {
+    spellId = GetAllodsSpell(spellId); // WoW+Allods
+
+    // WoW+Allods: no auto-attack spells for Allods characters (also not learned again from trainers/levels)
+    if (m_allodsSubclass && std::find(ALLODS_NO_AUTO_ATTACK.begin(), ALLODS_NO_AUTO_ATTACK.end(), spellId) != ALLODS_NO_AUTO_ATTACK.end())
+        return false;
+
     // pussywizard: this can be called to OVERWRITE currently existing spell params! usually to set active = false for lower ranks of a spell
 
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
@@ -3429,6 +3597,8 @@ bool Player::IsNeedCastPassiveSpellAtLearn(SpellInfo const* spellInfo) const
 
 void Player::learnSpell(uint32 spellId, bool temporary /*= false*/, bool learnFromSkill /*= false*/)
 {
+    spellId = GetAllodsSpell(spellId); // WoW+Allods
+
     if (!sScriptMgr->OnPlayerCanLearnSpell(this, spellId))
         return;
 
@@ -6801,6 +6971,10 @@ void Player::_ApplyItemMods(Item* item, uint8 slot, bool apply)
 
     if (slot == EQUIPMENT_SLOT_RANGED)
         _ApplyAmmoBonuses();
+
+    // WoW+Allods: weapon changed -> pick the «Атака» variant for it
+    if (slot == EQUIPMENT_SLOT_MAINHAND || slot == EQUIPMENT_SLOT_RANGED)
+        AllodsScheduleAttackUpdate();
 
     ApplyItemEquipSpell(item, apply);
 

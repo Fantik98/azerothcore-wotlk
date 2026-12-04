@@ -5044,6 +5044,14 @@ bool Player::LoadFromDB(ObjectGuid playerGuid, CharacterDatabaseQueryHolder cons
 
     Field* fields = result->Fetch();
 
+    // WoW+Allods: must be known before skills and spells are loaded
+    {
+        bool allods = false;
+        if (QueryResult subclassResult = CharacterDatabase.Query("SELECT `subclass` FROM `character_subclass` WHERE `guid` = {}", playerGuid.GetCounter()))
+            allods = (*subclassResult)[0].Get<uint8>() == 1;
+        SetAllodsSubclass(allods);
+    }
+
     uint32 dbAccountId = fields[1].Get<uint32>();
 
     // check if the character's account in the db and the logged in account match.

@@ -265,6 +265,27 @@ void WorldSession::HandleCharEnumOpcode(WorldPacket& /*recvData*/)
     _queryProcessor.AddCallback(CharacterDatabase.AsyncQuery(stmt).WithPreparedCallback(std::bind(&WorldSession::HandleCharEnum, this, std::placeholders::_1)));
 }
 
+// WoW+Allods: name casing on creation. Classic: the first letter keeps the case the player typed, the rest is lower case.
+// Allods: every letter keeps the case the player typed.
+static bool AllodsFormatPlayerName(std::string& name, bool keepAllCase)
+{
+    if (name.empty() || name.find(' ') != std::string::npos)
+        return false;
+
+    std::wstring tmp;
+    if (!Utf8toWStr(name, tmp) || tmp.empty())
+        return false;
+
+    if (!keepAllCase)
+    {
+        wchar_t const first = tmp[0];
+        wstrToLower(tmp);
+        tmp[0] = first;
+    }
+
+    return WStrToUtf8(tmp, name);
+}
+
 void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
 {
     std::shared_ptr<CharacterCreateInfo> createInfo = std::make_shared<CharacterCreateInfo>();
@@ -344,11 +365,41 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         }
     }
 
-    // prevent character creating with invalid name
-    if (!normalizePlayerName(createInfo->Name))
+    // WoW+Allods: the modified client appends the chosen subclass to the name as a marker letter
+    // (the client accepts only letters and no hard/soft sign at the end):
+    // Russian names: U+0430 / U+043E (a / o) = Allods, U+0435 / U+0443 (ie / u) = classic.
+    // English names: 'a' / 'o' = Allods, 'e' / 'u' = classic.
+    // The second letter of each pair is used when the name already ends with the first one (no 3 equal letters in a row).
+    // The client ALWAYS appends exactly one marker letter, so the server ALWAYS removes exactly one letter:
+    // letters the player typed (even the same ones) stay in the name. No marker = invalid request.
+    bool allodsSubclass = false;
+    {
+        std::wstring wname;
+        wchar_t const marker = (Utf8toWStr(createInfo->Name, wname) && wname.size() >= 2) ? wname.back() : 0;
+        bool const markerAllods = (marker == 0x0430 || marker == 0x043E || marker == L'a' || marker == L'o');
+        bool const markerClassic = (marker == 0x0435 || marker == 0x0443 || marker == L'e' || marker == L'u');
+        if (!markerAllods && !markerClassic)
+        {
+            SendCharCreate(CHAR_NAME_INVALID_CHARACTER);
+            return;
+        }
+        allodsSubclass = markerAllods;
+        wname.pop_back();
+        WStrToUtf8(wname, createInfo->Name);
+    }
+
+    // prevent character creating with invalid name (WoW+Allods: keeps the typed case instead of normalizePlayerName)
+    if (!AllodsFormatPlayerName(createInfo->Name, allodsSubclass))
     {
         SendCharCreate(CHAR_NAME_NO_NAME);
         LOG_ERROR("network.opcode", "Account:[{}] but tried to Create character with empty [name] ", GetAccountId());
+        return;
+    }
+
+    // WoW+Allods: names now differ in case, so check "in use" case-insensitively (the cache is keyed case-insensitively)
+    if (!sCharacterCache->GetCharacterGuidByName(createInfo->Name).IsEmpty())
+    {
+        SendCharCreate(CHAR_CREATE_NAME_IN_USE);
         return;
     }
 
@@ -415,7 +466,7 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         stmt->SetData(0, GetAccountId());
         queryCallback.SetNextQuery(CharacterDatabase.AsyncQuery(stmt));
     })
-    .WithChainingPreparedCallback([this, createInfo](QueryCallback& queryCallback, PreparedQueryResult result)
+    .WithChainingPreparedCallback([this, createInfo, allodsSubclass](QueryCallback& queryCallback, PreparedQueryResult result)
     {
         if (result)
         {
@@ -432,7 +483,7 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         bool allowTwoSideAccounts = !sWorld->IsPvPRealm() || sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_ACCOUNTS) || HasPermission(rbac::RBAC_PERM_TWO_SIDE_CHARACTER_CREATION);
         uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
 
-        std::function<void(PreparedQueryResult)> finalizeCharacterCreation = [this, createInfo](PreparedQueryResult result)
+        std::function<void(PreparedQueryResult)> finalizeCharacterCreation = [this, createInfo, allodsSubclass](PreparedQueryResult result)
         {
             if (!sScriptMgr->CanAccountCreateCharacter(GetAccountId(), createInfo->Race, createInfo->Class))
             {
@@ -561,6 +612,7 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
             });
 
             newChar->GetMotionMaster()->Initialize();
+            newChar->SetAllodsSubclass(allodsSubclass); // WoW+Allods
             if (!newChar->Create(sObjectMgr->GetGenerator<HighGuid::Player>().Generate(), createInfo.get()))
             {
                 // Player not create (race/class/etc problem?)
@@ -578,6 +630,11 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
 
             // Player created, save it now
             newChar->SaveToDB(characterTransaction, true, false);
+
+            // WoW+Allods: remember the chosen subclass (0 = classic, 1 = Allods); REPLACE also clears a reused guid
+            characterTransaction->Append(("REPLACE INTO `character_subclass` (`guid`, `subclass`) VALUES ("
+                + std::to_string(newChar->GetGUID().GetCounter()) + ", " + (allodsSubclass ? "1" : "0") + ")").c_str());
+
             createInfo->CharCount++;
 
             LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_REP_REALM_CHARACTERS);

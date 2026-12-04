@@ -109,19 +109,28 @@ namespace PlayerNameMapHolder
     typedef std::unordered_map<std::string, Player*> MapType;
     static MapType PlayerNameMap;
 
+    // WoW+Allods: player names may differ in case, so the map key is the normalized ("Xxxxx") form
+    static std::string NameKey(std::string const& name)
+    {
+        std::string key(name);
+        if (!normalizePlayerName(key))
+            return name;
+        return key;
+    }
+
     void Insert(Player* p)
     {
-        PlayerNameMap[p->GetName()] = p;
+        PlayerNameMap[NameKey(p->GetName())] = p;
     }
 
     void Remove(Player* p)
     {
-        PlayerNameMap.erase(p->GetName());
+        PlayerNameMap.erase(NameKey(p->GetName()));
     }
 
     void RemoveByName(std::string const& name)
     {
-        PlayerNameMap.erase(name);
+        PlayerNameMap.erase(NameKey(name));
     }
 
     Player* Find(std::string const& name)

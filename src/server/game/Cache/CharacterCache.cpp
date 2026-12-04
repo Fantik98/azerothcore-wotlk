@@ -20,6 +20,7 @@
 #include "DatabaseEnv.h"
 #include "Log.h"
 #include "MailMgr.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "Timer.h"
 #include "World.h"
@@ -103,6 +104,15 @@ void CharacterCache::RefreshCacheEntry(uint32 lowGuid)
     sMailMgr->RecountMailCount(lowGuid);
 }
 
+// WoW+Allods: player names may differ in case, so the name store key is the normalized ("Xxxxx") form
+static std::string CacheNameKey(std::string const& name)
+{
+    std::string key(name);
+    if (!normalizePlayerName(key))
+        return name;
+    return key;
+}
+
 /*
 Modifying functions
 */
@@ -123,13 +133,13 @@ void CharacterCache::AddCharacterCacheEntry(ObjectGuid const& guid, uint32 accou
     }
 
     // Fill Name to Guid Store
-    _characterCacheByNameStore[name] = &data;
+    _characterCacheByNameStore[CacheNameKey(name)] = &data;
 }
 
 void CharacterCache::DeleteCharacterCacheEntry(ObjectGuid const& guid, std::string const& name)
 {
     _characterCacheStore.erase(guid);
-    _characterCacheByNameStore.erase(name);
+    _characterCacheByNameStore.erase(CacheNameKey(name));
 }
 
 void CharacterCache::UpdateCharacterData(ObjectGuid const& guid, std::string const& name, Optional<uint8> gender /*= {}*/, Optional<uint8> race /*= {}*/)
@@ -155,8 +165,8 @@ void CharacterCache::UpdateCharacterData(ObjectGuid const& guid, std::string con
     //sWorld->SendGlobalMessage(packet.Write());
 
     // Correct name -> pointer storage
-    _characterCacheByNameStore.erase(oldName);
-    _characterCacheByNameStore[name] = &itr->second;
+    _characterCacheByNameStore.erase(CacheNameKey(oldName));
+    _characterCacheByNameStore[CacheNameKey(name)] = &itr->second;
 }
 
 void CharacterCache::UpdateCharacterLevel(ObjectGuid const& guid, uint8 level)
@@ -256,7 +266,7 @@ CharacterCacheEntry const* CharacterCache::GetCharacterCacheByGuid(ObjectGuid co
 
 CharacterCacheEntry const* CharacterCache::GetCharacterCacheByName(std::string const& name) const
 {
-    auto itr = _characterCacheByNameStore.find(name);
+    auto itr = _characterCacheByNameStore.find(CacheNameKey(name));
     if (itr != _characterCacheByNameStore.end())
     {
         return itr->second;
@@ -267,7 +277,7 @@ CharacterCacheEntry const* CharacterCache::GetCharacterCacheByName(std::string c
 
 ObjectGuid CharacterCache::GetCharacterGuidByName(std::string const& name) const
 {
-    auto itr = _characterCacheByNameStore.find(name);
+    auto itr = _characterCacheByNameStore.find(CacheNameKey(name));
     if (itr != _characterCacheByNameStore.end())
     {
         return itr->second->Guid;
@@ -312,7 +322,7 @@ uint32 CharacterCache::GetCharacterAccountIdByGuid(ObjectGuid guid) const
 
 uint32 CharacterCache::GetCharacterAccountIdByName(std::string const& name) const
 {
-    auto itr = _characterCacheByNameStore.find(name);
+    auto itr = _characterCacheByNameStore.find(CacheNameKey(name));
     if (itr != _characterCacheByNameStore.end())
     {
         return itr->second->AccountId;

@@ -1729,6 +1729,15 @@ public:
     bool _addSpell(uint32 spellId, uint8 addSpecMask, bool temporary, bool learnFromSkill = false,
         bool sendPacket = true);
     void learnSpell(uint32 spellId, bool temporary = false, bool learnFromSkill = false);
+    // WoW+Allods: an Allods-subclass character gets Allods copies instead of WoW spells (table acore_world.allods_spell_swap)
+    void SetAllodsSubclass(bool allods) { m_allodsSubclass = allods; }
+    [[nodiscard]] bool IsAllodsSubclass() const { return m_allodsSubclass; }
+    [[nodiscard]] uint32 GetAllodsSpell(uint32 spellId) const;
+    bool m_allodsSubclass = false;
+    // WoW+Allods: «Атака» spells - one melee + one ranged variant, icon chosen by the weapon in hand
+    void AllodsUpdateAttackSpells();
+    void AllodsScheduleAttackUpdate();
+    bool m_allodsAttackUpdatePending = false;
     void removeSpell(uint32 spellId, uint8 removeSpecMask, bool onlyTemporary, bool sendPacket = true);
     void resetSpells();
     void LearnCustomSpells();

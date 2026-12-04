@@ -5606,7 +5606,8 @@ void Spell::TakeAmmo()
     if (!unitCaster)
         return;
 
-    if (m_attackType == RANGED_ATTACK && unitCaster->IsPlayer() && !m_spellInfo->HasAttribute(SPELL_ATTR6_DO_NOT_CONSUME_RESOURCES))
+    if (m_attackType == RANGED_ATTACK && unitCaster->IsPlayer() && !m_spellInfo->HasAttribute(SPELL_ATTR6_DO_NOT_CONSUME_RESOURCES)
+        && !unitCaster->ToPlayer()->IsAllodsSubclass()) // WoW+Allods: no ammo
     {
         Item* pItem = unitCaster->ToPlayer()->GetWeaponForAttack(RANGED_ATTACK);
 
@@ -5912,6 +5913,11 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* /*param1*/, uint32* /*para
     if (unitCaster && unitCaster->IsPlayer())
         if (((Player const*)unitCaster)->IsSpectator() && m_spellInfo->Id != SPECTATOR_SPELL_BINDSIGHT)
             return SPELL_FAILED_NOT_HERE;
+
+    // WoW+Allods: no auto-attack mechanics for Allods-subclass characters (Auto Shot, wand Shoot, "on next swing" spells)
+    if (unitCaster && unitCaster->IsPlayer() && unitCaster->ToPlayer()->IsAllodsSubclass()
+        && (m_spellInfo->IsAutoRepeatRangedSpell() || IsNextMeleeSwingSpell()))
+        return SPELL_FAILED_DONT_REPORT;
 
     SpellCastResult res = SPELL_CAST_OK;
 
@@ -8006,6 +8012,10 @@ SpellCastResult Spell::CheckItems(uint32* param1, uint32* param2)
                     Item* pItem = unitCaster->ToPlayer()->GetWeaponForAttack(m_attackType);
                     if (!pItem || pItem->IsBroken())
                         return SPELL_FAILED_EQUIPPED_ITEM;
+
+                    // WoW+Allods: Allods-subclass characters don't use ammo
+                    if (unitCaster->ToPlayer()->IsAllodsSubclass())
+                        break;
 
                     switch (pItem->GetTemplate()->SubClass)
                     {

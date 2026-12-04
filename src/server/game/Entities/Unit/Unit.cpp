@@ -2764,6 +2764,10 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType /*= BASE_A
         return;
     }
 
+    // WoW+Allods: Allods-subclass characters have no auto-attack (white hits) at all
+    if (IsPlayer() && ToPlayer()->IsAllodsSubclass())
+        return;
+
     // UNIT_STATE_CASTING is checked through IsActionPreventedByCasting() so that channels
     // flagged as "allow actions during channel" do not block the auto attack
     if ((HasUnitState(UNIT_STATE_LOST_CONTROL) || IsActionPreventedByCasting()) && !extra && !ignoreCasting)
@@ -3295,11 +3299,46 @@ void Unit::SendMeleeAttackStop(Unit const* victim) const
         LOG_DEBUG("entities.unit", "{} {} stopped attacking", (IsPlayer() ? "Player" : "Creature"), GetGUID().ToString());
 }
 
+// ===== WoW+Allods: hit rules for Allods-subclass attackers =====
+// Minimum dodge chance against Allods physical abilities: dodge never drops to 0 because of stats (expertise cap etc.)
+static constexpr float ALLODS_MIN_DODGE_PCT = 1.0f;
+
+static bool IsAllodsAttacker(Unit const* unit)
+{
+    Player* owner = unit->GetSpellModOwner(); // the player itself or the owner of a pet/totem
+    return owner && owner->IsAllodsSubclass();
+}
+
+// Parry only from abilities/talents of the target (auras that add parry %), no base parry
+static float AllodsAbilityParryPct(Unit const* victim)
+{
+    return float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_PARRY_PERCENT));
+}
+
+// Block only from abilities/talents of the target (auras that add block %), and only with a shield (no base block)
+static float AllodsAbilityBlockPct(Unit const* victim)
+{
+    if (victim->GetUnitBlockChance() <= 0.0f) // no usable shield
+        return 0.0f;
+    return float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_BLOCK_PERCENT));
+}
+
 bool Unit::isSpellBlocked(Unit* victim, SpellInfo const* spellProto, WeaponAttackType attackType)
 {
     // These spells can't be blocked
     if (spellProto && (spellProto->HasAttribute(SPELL_ATTR0_NO_ACTIVE_DEFENSE) || spellProto->HasAttribute(SPELL_ATTR3_ALWAYS_HIT)))
         return false;
+
+    // WoW+Allods: partial block of Allods abilities only from the target's block abilities/talents
+    if (IsAllodsAttacker(this))
+    {
+        if (!victim->HasIgnoreHitDirectionAura() && !victim->HasInArc(M_PI, this))
+            return false;
+        if (victim->IsNonMeleeSpellCast(false, false, true) || victim->HasUnitState(UNIT_STATE_CONTROLLED))
+            return false;
+        float allodsBlock = AllodsAbilityBlockPct(victim);
+        return allodsBlock > 0.0f && roll_chance_f(allodsBlock);
+    }
 
     if (victim->HasIgnoreHitDirectionAura() || victim->HasInArc(M_PI, this))
     {
@@ -3355,6 +3394,109 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
     // resist and deflect chances
     if (spellInfo->HasAttribute(SPELL_ATTR3_ALWAYS_HIT))
         return SPELL_MISS_NONE;
+
+    // WoW+Allods: physical abilities of Allods-subclass characters (and their pets/totems):
+    //  - never MISS;
+    //  - DODGE is always possible (at least ALLODS_MIN_DODGE_PCT), stats only make it bigger or smaller;
+    //  - parry / full block / deflect / resist only if the target has abilities or talents that give them.
+    if (IsAllodsAttacker(this))
+    {
+        if (spellInfo->HasAttribute(SPELL_ATTR0_NO_ACTIVE_DEFENSE))
+            return SPELL_MISS_NONE;
+
+        WeaponAttackType aType = spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED ? RANGED_ATTACK : BASE_ATTACK;
+        int32 aSkill = (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED && !spellInfo->IsRangedWeaponSpell())
+            ? int32(GetLevel() * 5) : int32(GetWeaponSkillValue(aType, victim));
+        int32 aSkillDiff = aSkill - int32(victim->GetMaxSkillValueForLevel(this));
+        int32 aExpertise = IsPlayer()
+            ? int32(ToPlayer()->GetExpertiseDodgeOrParryReduction(aType) * 100.0f)
+            : GetTotalAuraModifier(SPELL_AURA_MOD_EXPERTISE) * 25;
+
+        bool inFront    = victim->HasIgnoreHitDirectionAura() || victim->HasInArc(M_PI, this);
+        bool controlled = victim->HasUnitState(UNIT_STATE_CONTROLLED);       // stunned, feared, etc.
+        bool casting    = victim->IsNonMeleeSpellCast(false, false, true);
+
+        bool canDodge = !spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_DODGE) && !controlled;
+        bool canParry = !spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_PARRY) && aType != RANGED_ATTACK && inFront && !controlled && !casting;
+        bool canBlock = spellInfo->HasAttribute(SPELL_ATTR3_COMPLETELY_BLOCKED) && !spellInfo->HasAttribute(SPELL_ATTR0_CU_DIRECT_DAMAGE)
+            && inFront && !controlled && !casting;
+
+        if (victim->IsCreature())
+        {
+            if (victim->ToCreature()->IsTotem())
+                canDodge = false;
+            uint32 flagEx = victim->ToCreature()->GetCreatureTemplate()->flags_extra;
+            if (flagEx & CREATURE_FLAG_EXTRA_NO_DODGE)
+                canDodge = false;
+            if (flagEx & CREATURE_FLAG_EXTRA_NO_PARRY)
+                canParry = false;
+            if (flagEx & CREATURE_FLAG_EXTRA_NO_BLOCK)
+                canBlock = false;
+        }
+
+        // the attacker's own abilities that make a spell impossible to dodge/parry/block
+        for (AuraEffect const* aurEff : GetAuraEffectsByType(SPELL_AURA_IGNORE_COMBAT_RESULT))
+        {
+            if (!aurEff->IsAffectedOnSpell(spellInfo))
+                continue;
+            switch (aurEff->GetMiscValue())
+            {
+                case MELEE_HIT_DODGE: canDodge = false; break;
+                case MELEE_HIT_PARRY: canParry = false; break;
+                case MELEE_HIT_BLOCK: canBlock = false; break;
+                default: break;
+            }
+        }
+
+        int32 roll = int32(urand(0, 9999));
+        int32 tmp = 0;
+
+        // resist: only from the target's mechanic resistance (abilities/talents/auras)
+        tmp += int32(victim->GetMechanicResistChance(spellInfo) * 100);
+        if (roll < tmp)
+            return SPELL_MISS_RESIST;
+
+        // deflect (ranged): only from the target's abilities
+        if (aType == RANGED_ATTACK && inFront && !victim->HasUnitState(UNIT_STATE_STUNNED))
+        {
+            tmp += victim->GetTotalAuraModifier(SPELL_AURA_DEFLECT_SPELLS) * 100;
+            if (roll < tmp)
+                return SPELL_MISS_DEFLECT;
+        }
+
+        if (canDodge)
+        {
+            int32 dodgeChance = int32(victim->GetUnitDodgeChance() * 100.0f) - aSkillDiff * 4;
+            dodgeChance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE) * 100;
+            dodgeChance = int32(float(dodgeChance) * GetTotalAuraMultiplier(SPELL_AURA_MOD_ENEMY_DODGE));
+            dodgeChance -= aExpertise;
+            dodgeChance = std::max(dodgeChance, int32(ALLODS_MIN_DODGE_PCT * 100.0f));
+            tmp += dodgeChance;
+            if (roll < tmp)
+                return SPELL_MISS_DODGE;
+        }
+
+        if (canParry)
+        {
+            int32 parryChance = int32(AllodsAbilityParryPct(victim) * 100.0f);
+            if (parryChance > 0)
+            {
+                parryChance = std::max(parryChance - aExpertise, 0);
+                tmp += parryChance;
+                if (roll < tmp)
+                    return SPELL_MISS_PARRY;
+            }
+        }
+
+        if (canBlock)
+        {
+            tmp += int32(AllodsAbilityBlockPct(victim) * 100.0f);
+            if (roll < tmp)
+                return SPELL_MISS_BLOCK;
+        }
+
+        return SPELL_MISS_NONE;
+    }
 
     WeaponAttackType attType = BASE_ATTACK;
 
@@ -7147,6 +7289,10 @@ bool Unit::Attack(Unit* victim, bool meleeAttack)
     {
         return false;
     }
+
+    // WoW+Allods: Allods-subclass characters never start auto-attack (combat/target still work)
+    if (IsPlayer() && ToPlayer()->IsAllodsSubclass())
+        meleeAttack = false;
 
     // creatures should not try to attack the player during polymorph
     if (creature && creature->IsPolymorphed())
