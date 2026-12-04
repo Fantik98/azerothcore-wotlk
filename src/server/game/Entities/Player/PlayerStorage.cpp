@@ -5033,7 +5033,7 @@ bool Player::LoadFromDB(ObjectGuid playerGuid, CharacterDatabaseQueryHolder cons
     // 55      56      57      58      59      60      61      62      63           64                 65                 66             67              68      69
     //"health, power1, power2, power3, power4, power5, power6, power7, instance_id, talentGroupsCount, activeTalentGroup, exploredZones, equipmentCache, ammoId, knownTitles,
     // 70          71               72            73                     74
-    //"actionBars, grantableLevels, innTriggerId, extraBonusTalentCount, UNIX_TIMESTAMP(creation_date) FROM characters WHERE guid = '{}'", guid);
+    //"actionBars, grantableLevels, innTriggerId, extraBonusTalentCount, UNIX_TIMESTAMP(creation_date), allods FROM characters WHERE guid = '{}'", guid);
     PreparedQueryResult result = holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_FROM);
 
     if (!result)
@@ -5045,12 +5045,7 @@ bool Player::LoadFromDB(ObjectGuid playerGuid, CharacterDatabaseQueryHolder cons
     Field* fields = result->Fetch();
 
     // WoW+Allods: must be known before skills and spells are loaded
-    {
-        bool allods = false;
-        if (QueryResult subclassResult = CharacterDatabase.Query("SELECT `subclass` FROM `character_subclass` WHERE `guid` = {}", playerGuid.GetCounter()))
-            allods = (*subclassResult)[0].Get<uint8>() == 1;
-        SetAllodsSubclass(allods);
-    }
+    SetAllodsSubclass(fields[75].Get<uint8>() == 1);
 
     uint32 dbAccountId = fields[1].Get<uint32>();
 

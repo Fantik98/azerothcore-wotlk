@@ -1733,6 +1733,8 @@ public:
     void SetAllodsSubclass(bool allods) { m_allodsSubclass = allods; }
     [[nodiscard]] bool IsAllodsSubclass() const { return m_allodsSubclass; }
     [[nodiscard]] uint32 GetAllodsSpell(uint32 spellId) const;
+    // WoW+Allods: Allods characters learn class spells only at rank 1 (talent ranks are not affected)
+    [[nodiscard]] bool IsAllodsForbiddenRank(uint32 spellId) const;
     bool m_allodsSubclass = false;
     // WoW+Allods: «Атака» spells - one melee + one ranged variant, icon chosen by the weapon in hand
     void AllodsUpdateAttackSpells();

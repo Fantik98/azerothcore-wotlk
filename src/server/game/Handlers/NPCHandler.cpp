@@ -109,6 +109,10 @@ void WorldSession::SendTrainerList(Creature* npc)
         return;
     }
 
+    // WoW+Allods: class trainers teach nothing to Allods characters
+    if (_player->IsAllodsSubclass() && trainer->GetTrainerType() == Trainer::Type::Class)
+        return;
+
     npc->PauseMovementForInteraction();
 
     trainer->SendSpells(npc, _player, GetSessionDbLocaleIndex());
@@ -131,6 +135,10 @@ void WorldSession::HandleTrainerBuySpellOpcode(WorldPackets::NPC::TrainerBuySpel
 
     Trainer::Trainer* trainer = sObjectMgr->GetTrainer(npc->GetEntry());
     if (!trainer)
+        return;
+
+    // WoW+Allods: class trainers teach nothing to Allods characters
+    if (_player->IsAllodsSubclass() && trainer->GetTrainerType() == Trainer::Type::Class)
         return;
 
     trainer->TeachSpell(npc, _player, packet.SpellID);

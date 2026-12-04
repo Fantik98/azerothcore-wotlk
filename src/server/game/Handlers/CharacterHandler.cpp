@@ -631,9 +631,10 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
             // Player created, save it now
             newChar->SaveToDB(characterTransaction, true, false);
 
-            // WoW+Allods: remember the chosen subclass (0 = classic, 1 = Allods); REPLACE also clears a reused guid
-            characterTransaction->Append(("REPLACE INTO `character_subclass` (`guid`, `subclass`) VALUES ("
-                + std::to_string(newChar->GetGUID().GetCounter()) + ", " + (allodsSubclass ? "1" : "0") + ")").c_str());
+            // WoW+Allods: remember the chosen subclass (0 = classic, 1 = Allods) in characters.allods
+            if (allodsSubclass)
+                characterTransaction->Append(("UPDATE `characters` SET `allods` = 1 WHERE `guid` = "
+                    + std::to_string(newChar->GetGUID().GetCounter())).c_str());
 
             createInfo->CharCount++;
 

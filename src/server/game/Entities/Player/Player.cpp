@@ -1162,8 +1162,8 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
     //    characters.hairColor, characters.facialStyle, character.level, characters.zone, characters.map, characters.position_x, characters.position_y, characters.position_z,
     //    16                    17                      18                   19                   20                     21                   22               23
     //    guild_member.guildid, characters.playerFlags, characters.at_login, character_pet.entry, character_pet.modelid, character_pet.level, characters.equipmentCache, character_banned.guid,
-    //    24                      25
-    //    characters.extra_flags, character_declinedname.genitive
+    //    24                      25                 26
+    //    characters.extra_flags, characters.allods, character_declinedname.genitive
 
     Field* fields = result->Fetch();
 
@@ -1187,9 +1187,7 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
     }
 
     // WoW+Allods: Allods-subclass flag, sent to the client as customize+race flags (see client CharacterSelect.lua)
-    bool allodsChar = false;
-    if (QueryResult subclassResult = CharacterDatabase.Query("SELECT `subclass` FROM `character_subclass` WHERE `guid` = {}", guidLow))
-        allodsChar = (*subclassResult)[0].Get<uint8>() == 1;
+    bool allodsChar = fields[25].Get<uint8>() == 1;
 
     *data << guid;
     *data << fields[1].Get<std::string>();                                       // name
@@ -1240,7 +1238,7 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
         charFlags |= CHARACTER_FLAG_LOCKED_BY_BILLING;
     if (sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
     {
-        if (!fields[25].Get<std::string>().empty())
+        if (!fields[26].Get<std::string>().empty())
             charFlags |= CHARACTER_FLAG_DECLINED;
     }
     else
@@ -3191,6 +3189,28 @@ uint32 Player::GetAllodsSpell(uint32 spellId) const
     return itr != swapMap.end() ? itr->second : spellId;
 }
 
+// WoW+Allods: class spell of rank 2+ (talent ranks excluded) - not learnable by Allods characters
+bool Player::IsAllodsForbiddenRank(uint32 spellId) const
+{
+    if (!m_allodsSubclass)
+        return false;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
+    if (!spellInfo || spellInfo->GetRank() <= 1)
+        return false;
+
+    if (GetTalentSpellPos(spellId))
+        return false;
+
+    SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+    for (SkillLineAbilityMap::const_iterator itr = bounds.first; itr != bounds.second; ++itr)
+        if (SkillLineEntry const* skillLine = sSkillLineStore.LookupEntry(itr->second->SkillLine))
+            if (skillLine->categoryId == SKILL_CATEGORY_CLASS)
+                return true;
+
+    return false;
+}
+
 // WoW+Allods: «Атака» variants (must match make_attack.py and allods_spells.cpp)
 static constexpr uint32 ALLODS_ATTACK_FIST     = 90100;
 static constexpr uint32 ALLODS_ATTACK_SWORD    = 90101;
@@ -3598,6 +3618,10 @@ bool Player::IsNeedCastPassiveSpellAtLearn(SpellInfo const* spellInfo) const
 void Player::learnSpell(uint32 spellId, bool temporary /*= false*/, bool learnFromSkill /*= false*/)
 {
     spellId = GetAllodsSpell(spellId); // WoW+Allods
+
+    // WoW+Allods: only rank 1 of class spells
+    if (IsAllodsForbiddenRank(spellId))
+        return;
 
     if (!sScriptMgr->OnPlayerCanLearnSpell(this, spellId))
         return;
@@ -12534,7 +12558,9 @@ void Player::learnSkillRewardedSpells(uint32 skill_id, uint32 skill_value)
         else
         {
             //used to avoid double Seal of Righteousness on paladins, it's the only player spell which has both spell and forward spell in auto learn
-            if (pAbility->AcquireMethod == SKILL_LINE_ABILITY_LEARNED_ON_SKILL_LEARN && pAbility->SupercededBySpell)
+            // WoW+Allods: superseding rank 2+ is not learnable by Allods characters, so keep rank 1
+            if (pAbility->AcquireMethod == SKILL_LINE_ABILITY_LEARNED_ON_SKILL_LEARN && pAbility->SupercededBySpell
+                && !IsAllodsForbiddenRank(pAbility->SupercededBySpell))
             {
                 bool skipCurrent = false;
                 auto bounds = sSpellMgr->GetSkillLineAbilityMapBounds(pAbility->SupercededBySpell);
@@ -12554,7 +12580,9 @@ void Player::learnSkillRewardedSpells(uint32 skill_id, uint32 skill_value)
 
             if (!IsInWorld())
             {
-                addSpell(pAbility->Spell, SPEC_MASK_ALL, true, true);
+                // WoW+Allods: only rank 1 of class spells (learnSpell checks this itself)
+                if (!IsAllodsForbiddenRank(GetAllodsSpell(pAbility->Spell)))
+                    addSpell(pAbility->Spell, SPEC_MASK_ALL, true, true);
             }
             else
             {

@@ -125,6 +125,9 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId /*= 0*/, bool 
                                     GetName(), GetGUID().GetCounter(), menu->GetGossipMenu().GetMenuId(), creature->GetName(), creature->GetEntry());
                         canTalk = false;
                     }
+                    // WoW+Allods: class trainers teach nothing to Allods characters (talent reset stays)
+                    else if (IsAllodsSubclass() && trainer->GetTrainerType() == Trainer::Type::Class)
+                        canTalk = false;
                 }
                 [[fallthrough]];
                 case GOSSIP_OPTION_GOSSIP:
