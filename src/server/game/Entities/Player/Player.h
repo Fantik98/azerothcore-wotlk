@@ -1740,6 +1740,9 @@ public:
     void AllodsUpdateAttackSpells();
     void AllodsScheduleAttackUpdate();
     bool m_allodsAttackUpdatePending = false;
+    // WoW+Allods: «Атака» stands in for the WoW white hit (rage, white-hit procs, "on next swing" strikes, extra attacks)
+    [[nodiscard]] static bool IsAllodsAttackSpell(uint32 spellId);
+    [[nodiscard]] uint32 GetAllodsAttackSpell(WeaponAttackType attType) const; // the known variant, 0 = none
     void removeSpell(uint32 spellId, uint8 removeSpecMask, bool onlyTemporary, bool sendPacket = true);
     void resetSpells();
     void LearnCustomSpells();

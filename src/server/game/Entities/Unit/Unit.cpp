@@ -2764,9 +2764,16 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType /*= BASE_A
         return;
     }
 
-    // WoW+Allods: Allods-subclass characters have no auto-attack (white hits) at all
+    // WoW+Allods: Allods-subclass characters have no auto-attack (white hits) at all.
+    // An extra attack (Windfury Weapon, Sword Specialization, Hand of Justice...) is an extra «Атака» instead:
+    // triggered, so it ignores and does not start the «Атака» cooldown, but it still procs like a white hit.
     if (IsPlayer() && ToPlayer()->IsAllodsSubclass())
+    {
+        if (extra && attType == BASE_ATTACK && victim->IsAlive())
+            if (uint32 allodsAttack = ToPlayer()->GetAllodsAttackSpell(BASE_ATTACK))
+                CastSpell(victim, allodsAttack, TriggerCastFlags(TRIGGERED_FULL_MASK & ~TRIGGERED_DISALLOW_PROC_EVENTS));
         return;
+    }
 
     // UNIT_STATE_CASTING is checked through IsActionPreventedByCasting() so that channels
     // flagged as "allow actions during channel" do not block the auto attack

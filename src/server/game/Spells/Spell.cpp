@@ -2646,6 +2646,18 @@ void Spell::AddDestTarget(SpellDestination const& dest, uint32 effIndex)
     m_destTargets[effIndex] = dest;
 }
 
+// WoW+Allods: rage for «Атака», the Allods white hit (WoW formula of a main hand white hit; a crit counts double)
+static void AllodsRewardAttackRage(Unit* caster, uint32 damage, bool crit)
+{
+    if (!caster->HasActivePowerType(POWER_RAGE))
+        return;
+
+    uint32 weaponSpeedHitFactor = caster->GetRageWeaponSpeedHitFactor(BASE_ATTACK);
+    if (crit)
+        weaponSpeedHitFactor *= 2;
+    caster->RewardRage(damage, weaponSpeedHitFactor, true);
+}
+
 void Spell::DoAllEffectOnTarget(TargetInfo* target)
 {
     Unit* unitCaster = m_caster->ToUnit();
@@ -2843,6 +2855,22 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
                 break;
         }
     }
+
+    // WoW+Allods: «Атака» is the Allods white hit, so it procs what a WoW white hit procs (and not what abilities proc)
+    bool const allodsAttack = unitCaster && unitCaster->IsPlayer() && Player::IsAllodsAttackSpell(m_spellInfo->Id);
+    if (allodsAttack)
+    {
+        if (m_attackType == RANGED_ATTACK)
+        {
+            procAttacker = PROC_FLAG_DONE_RANGED_AUTO_ATTACK;
+            procVictim   = PROC_FLAG_TAKEN_RANGED_AUTO_ATTACK;
+        }
+        else
+        {
+            procAttacker = PROC_FLAG_DONE_MELEE_AUTO_ATTACK | PROC_FLAG_DONE_MAINHAND_ATTACK;
+            procVictim   = PROC_FLAG_TAKEN_MELEE_AUTO_ATTACK;
+        }
+    }
     CallScriptOnHitHandlers();
 
     // All calculated do it!
@@ -2981,6 +3009,10 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
 
                 caster->DealSpellDamage(&damageInfo, true, this);
 
+                // WoW+Allods: rage from «Атака» like from a WoW white hit
+                if (allodsAttack && m_attackType != RANGED_ATTACK)
+                    AllodsRewardAttackRage(caster, damageInfo.damage + damageInfo.absorb, target->crit);
+
                 // do procs after damage, eg healing effects
                 // no need to check if target is alive, done in procdamageandspell
 
@@ -3005,6 +3037,13 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
         {
             // Fill base damage struct (unitTarget - is real spell target)
             SpellNonMeleeDamage damageInfo(caster, unitTarget, m_spellInfo, m_spellSchoolMask);
+
+            // WoW+Allods: a dodged / parried / fully blocked «Атака» gives rage like a WoW white hit (from the average weapon damage)
+            if (allodsAttack && m_attackType != RANGED_ATTACK
+                && (missInfo == SPELL_MISS_DODGE || missInfo == SPELL_MISS_PARRY || missInfo == SPELL_MISS_BLOCK))
+                AllodsRewardAttackRage(caster, uint32((caster->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE)
+                    + caster->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE)) / 2.0f), false);
+
             // Do triggers for unit (reflect triggers passed on hit phase for correct drop charge)
             if (canEffectTrigger)
             {
@@ -5914,7 +5953,8 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* /*param1*/, uint32* /*para
         if (((Player const*)unitCaster)->IsSpectator() && m_spellInfo->Id != SPECTATOR_SPELL_BINDSIGHT)
             return SPELL_FAILED_NOT_HERE;
 
-    // WoW+Allods: no auto-attack mechanics for Allods-subclass characters (Auto Shot, wand Shoot, "on next swing" spells)
+    // WoW+Allods: no auto-attack mechanics for Allods-subclass characters: Auto Shot, wand Shoot and "on next swing" strikes
+    // (Heroic Strike, Cleave, Maul, Raptor Strike...: nothing would ever deliver them; «Атака» is an ability of its own)
     if (unitCaster && unitCaster->IsPlayer() && unitCaster->ToPlayer()->IsAllodsSubclass()
         && (m_spellInfo->IsAutoRepeatRangedSpell() || IsNextMeleeSwingSpell()))
         return SPELL_FAILED_DONT_REPORT;

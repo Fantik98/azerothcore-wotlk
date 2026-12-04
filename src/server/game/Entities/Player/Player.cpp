@@ -3227,6 +3227,31 @@ static constexpr std::array<uint32, 2> ALLODS_RANGED_ATTACKS = { ALLODS_SHOT_BOW
 // WoW auto-attack spells that Allods characters must not have: Auto Attack, Auto Shot, Shoot (wand)
 static constexpr std::array<uint32, 3> ALLODS_NO_AUTO_ATTACK = { 6603, 75, 5019 };
 
+bool Player::IsAllodsAttackSpell(uint32 spellId)
+{
+    return std::find(ALLODS_MELEE_ATTACKS.begin(), ALLODS_MELEE_ATTACKS.end(), spellId) != ALLODS_MELEE_ATTACKS.end()
+        || std::find(ALLODS_RANGED_ATTACKS.begin(), ALLODS_RANGED_ATTACKS.end(), spellId) != ALLODS_RANGED_ATTACKS.end();
+}
+
+uint32 Player::GetAllodsAttackSpell(WeaponAttackType attType) const
+{
+    if (!m_allodsSubclass)
+        return 0;
+
+    if (attType == RANGED_ATTACK)
+    {
+        for (uint32 id : ALLODS_RANGED_ATTACKS)
+            if (HasSpell(id))
+                return id;
+        return 0;
+    }
+
+    for (uint32 id : ALLODS_MELEE_ATTACKS)
+        if (HasSpell(id))
+            return id;
+    return 0;
+}
+
 // Keeps exactly one spell of the group known. wanted == 0: keep the current one (or learn the first if none).
 // A change is silent: the client gets SMSG_SUPERCEDED_SPELL, which swaps the spellbook entry and action bar buttons in place.
 template <std::size_t N>
