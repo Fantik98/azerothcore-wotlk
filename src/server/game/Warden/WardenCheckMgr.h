@@ -81,7 +81,17 @@ public:
     void LoadWardenChecks();
     void LoadWardenOverrides();
 
+    // WoW+Allods: the mod client check (MPQ_CHECK of GlueXML\CharacterCreate.lua, written by mod-allods),
+    // 0 = none. It is not in the random pools: WardenWin sends it once per session, right after the start.
+    static constexpr char const* ALLODS_CLIENT_CHECK_COMMENT = "mod-allods: client";
+    [[nodiscard]] uint16 GetAllodsClientCheckId() const { return _allodsClientCheckId; }
+
+    // WoW+Allods: Allods.ModClientCheck = 0 off, 1 check and log only, 2 check, disconnect clients without
+    // the mod and allow character creation only to clients with the mod
+    [[nodiscard]] static uint32 GetAllodsClientCheckMode();
+
 private:
+    uint16 _allodsClientCheckId = 0;
     std::vector<WardenCheck> CheckStore;
     std::map<uint32, WardenCheckResult> CheckResultStore;
 };

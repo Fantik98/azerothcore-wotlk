@@ -32,6 +32,8 @@
 #include "World.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+#include <algorithm>
+#include <optional>
 #include <openssl/crypto.h>
 
 // GUILD is the shortest string that has no client validation (RAID only sends if in a raid group)
@@ -399,6 +401,17 @@ void WardenWin::RequestChecks()
         }
     }
 
+    // WoW+Allods: until the client has answered the mod client check, it is sent alone;
+    // the checks chosen above wait for the next request (they are put back in front of the pending list below)
+    std::list<uint16> allodsPostponed;
+    uint16 const allodsCheckId = sWardenCheckMgr->GetAllodsClientCheckId();
+    if (allodsCheckId && _allodsClientState == AllodsClientState::Unknown && WardenCheckMgr::GetAllodsClientCheckMode() != 0)
+    {
+        allodsPostponed.swap(_CurrentChecks);
+        allodsPostponed.remove(allodsCheckId);
+        _CurrentChecks.push_back(allodsCheckId);
+    }
+
     // Filter too high checks queue
     // Filtered checks will get passed in next checks
     uint16 expectedSize = 4;
@@ -430,6 +443,8 @@ void WardenWin::RequestChecks()
             return false;
         }
     );
+
+    _PendingChecks.splice(_PendingChecks.begin(), allodsPostponed); // WoW+Allods: see above
 
     ByteBuffer buff;
     buff << uint8(WARDEN_SMSG_CHEAT_CHECKS_REQUEST);
@@ -642,6 +657,8 @@ void WardenWin::HandleData(ByteBuffer& buff)
     }
 
     uint16 checkFailed = 0;
+    uint16 const allodsCheckId = sWardenCheckMgr->GetAllodsClientCheckId();   // WoW+Allods
+    std::optional<bool> allodsPassed;                                          // WoW+Allods: answer to the mod client check
 
     for (uint16 const checkId : _CurrentChecks)
     {
@@ -746,7 +763,10 @@ void WardenWin::HandleData(ByteBuffer& buff)
             if (Mpq_Result != 0)
             {
                 LOG_DEBUG("warden", "RESULT MPQ_CHECK not 0x00 account id {}", _session->GetAccountId());
-                checkFailed = checkId;
+                if (checkId == allodsCheckId) // WoW+Allods: handled below, not a cheat
+                    allodsPassed = false;
+                else
+                    checkFailed = checkId;
                 continue;
             }
 
@@ -756,13 +776,18 @@ void WardenWin::HandleData(ByteBuffer& buff)
             {
                 LOG_DEBUG("warden", "RESULT MPQ_CHECK fail, CheckId {} account Id {} locale {}", checkId,
                     _session->GetAccountId(), GetNameByLocaleConstant(_session->GetSessionDbLocaleIndex()));
-                checkFailed = checkId;
+                if (checkId == allodsCheckId) // WoW+Allods: handled below, not a cheat
+                    allodsPassed = false;
+                else
+                    checkFailed = checkId;
                 buff.rpos(buff.rpos() + Acore::Crypto::Constants::SHA1_DIGEST_LENGTH_BYTES);            // 20 bytes SHA1
                 continue;
             }
 
             buff.rpos(buff.rpos() + Acore::Crypto::Constants::SHA1_DIGEST_LENGTH_BYTES);                // 20 bytes SHA1
             LOG_DEBUG("warden", "RESULT MPQ_CHECK passed, CheckId {} account Id {}", checkId, _session->GetAccountId());
+            if (checkId == allodsCheckId) // WoW+Allods
+                allodsPassed = true;
             break;
         }
         }
@@ -771,6 +796,22 @@ void WardenWin::HandleData(ByteBuffer& buff)
     if (checkFailed > 0 && !_interrupted)
     {
         ApplyPenalty(checkFailed, "");
+    }
+
+    // WoW+Allods: the mod client check. A client without the mod (or another version of it) is disconnected
+    // in mode 2; characters can be created only after a passed check (WorldSession::HandleCharCreateOpcode).
+    if (allodsPassed && !_interrupted && _allodsClientState == AllodsClientState::Unknown)
+    {
+        _allodsClientState = *allodsPassed ? AllodsClientState::Verified : AllodsClientState::Rejected;
+        if (*allodsPassed)
+            LOG_INFO("warden", "WoW+Allods: account {} uses the mod client", _session->GetAccountId());
+        else
+        {
+            LOG_INFO("warden", "WoW+Allods: account {} ({}) uses a client without the mod or another version of it",
+                _session->GetAccountId(), _session->GetRemoteAddress());
+            if (WardenCheckMgr::GetAllodsClientCheckMode() == 2)
+                _session->KickPlayer("WoW+Allods: client without the mod");
+        }
     }
 
     if (_interrupted)

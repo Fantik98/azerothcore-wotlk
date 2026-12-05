@@ -58,6 +58,8 @@
 #include "Tokenize.h"
 #include "Transport.h"
 #include "Util.h"
+#include "Warden.h"          // WoW+Allods: mod client check
+#include "WardenCheckMgr.h"
 #include "World.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -300,6 +302,16 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
              >> createInfo->HairColor
              >> createInfo->FacialHair
              >> createInfo->OutfitId;
+
+    // WoW+Allods: the subclass marker letter in the name comes only from the modified client, so in mode 2
+    // characters are created only by a client that has passed the Warden mod client check (WardenWin.cpp)
+    if (WardenCheckMgr::GetAllodsClientCheckMode() == 2
+        && (!_warden || _warden->GetAllodsClientState() != Warden::AllodsClientState::Verified))
+    {
+        LOG_INFO("network.opcode", "WoW+Allods: account {} tried to create a character before its client was verified", GetAccountId());
+        SendCharCreate(CHAR_CREATE_FAILED);
+        return;
+    }
 
     if (!HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_TEAMMASK))
     {

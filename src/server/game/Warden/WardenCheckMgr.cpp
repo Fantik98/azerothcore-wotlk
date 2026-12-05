@@ -16,6 +16,7 @@
  */
 
 #include "WardenCheckMgr.h"
+#include "Config.h"
 #include "Database/DatabaseEnv.h"
 #include "Log.h"
 #include "QueryResult.h"
@@ -43,6 +44,8 @@ void WardenCheckMgr::LoadWardenChecks()
     if (!sWorld->getBoolConfig(CONFIG_WARDEN_ENABLED))
     {
         LOG_INFO("server.loading", ">> Warden disabled, loading checks skipped.");
+        if (GetAllodsClientCheckMode() != 0)  // WoW+Allods
+            LOG_ERROR("server.loading", ">> WoW+Allods: Allods.ModClientCheck needs Warden.Enabled = 1: no client can be verified.");
         LOG_INFO("server.loading", " ");
         return;
     }
@@ -121,6 +124,14 @@ void WardenCheckMgr::LoadWardenChecks()
         else
             wardenCheck.Comment = comment;
 
+        // WoW+Allods: the mod client check is sent by WardenWin on its own, not from the random pools
+        if (checkType == MPQ_CHECK && comment == ALLODS_CLIENT_CHECK_COMMENT)
+        {
+            _allodsClientCheckId = id;
+            ++count;
+            continue;
+        }
+
         // Prepare check pools
         switch (checkType)
         {
@@ -159,7 +170,22 @@ void WardenCheckMgr::LoadWardenChecks()
     } while (result->NextRow());
 
     LOG_INFO("server.loading", ">> Loaded {} warden checks.", count);
+
+    // WoW+Allods
+    if (GetAllodsClientCheckMode() != 0)
+    {
+        if (_allodsClientCheckId)
+            LOG_INFO("server.loading", ">> WoW+Allods: mod client check is warden check {} (mode {}).", _allodsClientCheckId, GetAllodsClientCheckMode());
+        else
+            LOG_ERROR("server.loading", ">> WoW+Allods: Allods.ModClientCheck is on, but `warden_checks` has no '{}' check: "
+                "no client can be verified (mode 2: nobody can create characters). Apply the mod-allods SQL.", ALLODS_CLIENT_CHECK_COMMENT);
+    }
     LOG_INFO("server.loading", " ");
+}
+
+uint32 WardenCheckMgr::GetAllodsClientCheckMode()
+{
+    return std::min<uint32>(sConfigMgr->GetOption<uint32>("Allods.ModClientCheck", 2), 2);
 }
 
 void WardenCheckMgr::LoadWardenOverrides()

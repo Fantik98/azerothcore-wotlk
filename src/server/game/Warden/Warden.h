@@ -134,7 +134,18 @@ public:
 
     WardenPayloadMgr* GetPayloadMgr();
 
+    // WoW+Allods: has the client proven that it carries the mod (the mod-allods client check)?
+    enum class AllodsClientState : uint8
+    {
+        Unknown,    // not answered yet
+        Verified,   // the client's GlueXML\CharacterCreate.lua is the one of the mod
+        Rejected    // another file (stock client) or none
+    };
+    [[nodiscard]] AllodsClientState GetAllodsClientState() const { return _allodsClientState; }
+
 private:
+    AllodsClientState _allodsClientState = AllodsClientState::Unknown; // WoW+Allods
+
     WorldSession* _session;
     WardenPayloadMgr _payloadMgr;
     uint8 _inputKey[16];

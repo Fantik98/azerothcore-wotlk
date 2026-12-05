@@ -3733,6 +3733,11 @@ uint8 Player::GetLearnSpellSpecMask(uint32 spellId) const
 
 void Player::removeSpell(uint32 spell_id, uint8 removeSpecMask, bool onlyTemporary, bool sendPacket /*= true*/)
 {
+    // WoW+Allods: the character knows the Allods copy instead of the WoW spell (see addSpell/learnSpell),
+    // so a request to remove the WoW spell removes the copy. Only when the WoW spell itself is not known.
+    if (!m_spells.count(spell_id))
+        spell_id = GetAllodsSpell(spell_id);
+
     PlayerSpellMap::iterator itr = m_spells.find(spell_id);
     if (itr == m_spells.end())
         return;
