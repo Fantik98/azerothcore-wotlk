@@ -693,6 +693,31 @@ SkillRangeType GetSkillRangeType(SkillRaceClassInfoEntry const* rcEntry);
 
 bool normalizePlayerName(std::string& name);
 
+// WoW+Allods: the character's version and the character services.
+// The version (classic / Allods, column characters.allods) is chosen once, at creation, and every later service
+// keeps it: rename (client and GM command), customize, race change, faction change, and later the class change
+// (classic -> classic, Allods -> Allods). The services never write characters.allods; they only read it
+// (client services: the LAST column of their own SELECT -> AllodsVersionOf; elsewhere AllodsVersionOfCharacter)
+// and check a new name with AllodsCheckServiceName instead of normalizePlayerName + CheckPlayerName.
+// A new service (class change) must follow the same pattern; rules that depend on the version go here.
+class Field;
+
+enum class AllodsVersion : uint8
+{
+    Classic = 0,
+    Allods  = 1
+};
+
+AllodsVersion AllodsVersionOf(Field const& allodsField);
+// online: from the Player object, offline: one synchronous query (for GM commands)
+AllodsVersion AllodsVersionOfCharacter(ObjectGuid guid);
+// Name casing of a version. Classic: the first letter keeps the case the player typed, the rest is lower case.
+// Allods: every letter keeps the case the player typed.
+bool AllodsFormatPlayerName(std::string& name, AllodsVersion version);
+// New name of a character service: casing of the version + the usual name limits; returns CHAR_NAME_SUCCESS or the error.
+// "In use" is checked by each service itself (case-insensitively).
+ResponseCodes AllodsCheckServiceName(std::string& name, AllodsVersion version, bool canUseReservedName);
+
 struct LanguageDesc
 {
     Language lang_id;

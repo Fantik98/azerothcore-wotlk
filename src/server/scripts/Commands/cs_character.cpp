@@ -346,13 +346,8 @@ public:
         if (newNameV)
         {
             std::string newName{ *newNameV };
-            if (!normalizePlayerName(newName))
-            {
-                handler->SendErrorMessage(LANG_BAD_VALUE);
-                return false;
-            }
-
-            ResponseCodes res = ResponseCodes(ObjectMgr::CheckPlayerName(newName, true));
+            // WoW+Allods: name rules of the character's version (Allods keep the typed case of every letter)
+            ResponseCodes res = AllodsCheckServiceName(newName, AllodsVersionOfCharacter(player->GetGUID()), false);
             if (res != CHAR_NAME_SUCCESS)
             {
                 switch (res)
@@ -371,17 +366,17 @@ public:
                 return false;
             }
 
-            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHECK_NAME);
-            stmt->SetData(0, newName);
-            PreparedQueryResult result = CharacterDatabase.Query(stmt);
-            if (result)
+            // WoW+Allods: names are compared case-insensitively, so the character itself may be found:
+            // a change of the case only (Маг -> мАг) is allowed
+            ObjectGuid const nameOwner = sCharacterCache->GetCharacterGuidByName(newName);
+            if (!nameOwner.IsEmpty() && nameOwner != player->GetGUID())
             {
                 handler->SendErrorMessage(LANG_RENAME_PLAYER_ALREADY_EXISTS, newName);
                 return false;
             }
 
             // Remove declined name from db
-            stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_DECLINED_NAME);
+            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_DECLINED_NAME);
             stmt->SetData(0, player->GetGUID().GetCounter());
             CharacterDatabase.Execute(stmt);
 

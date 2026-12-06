@@ -36,7 +36,9 @@
 #include "LFGMgr.h"
 #include "Log.h"
 #include "MapMgr.h"
+#include "ObjectAccessor.h"
 #include "Pet.h"
+#include "Player.h"
 #include "PoolMgr.h"
 #include "RaceMgr.h"
 #include "ReputationMgr.h"
@@ -226,6 +228,56 @@ bool normalizePlayerName(std::string& name)
         return false;
 
     return true;
+}
+
+// WoW+Allods: version of a character and the name rules of the services (see ObjectMgr.h)
+AllodsVersion AllodsVersionOf(Field const& allodsField)
+{
+    return allodsField.Get<uint8>() == 1 ? AllodsVersion::Allods : AllodsVersion::Classic;
+}
+
+AllodsVersion AllodsVersionOfCharacter(ObjectGuid guid)
+{
+    if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))
+        return player->IsAllodsSubclass() ? AllodsVersion::Allods : AllodsVersion::Classic;
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_ALLODS);
+    stmt->SetData(0, guid.GetCounter());
+    if (PreparedQueryResult result = CharacterDatabase.Query(stmt))
+        return AllodsVersionOf((*result)[0]);
+
+    return AllodsVersion::Classic;
+}
+
+bool AllodsFormatPlayerName(std::string& name, AllodsVersion version)
+{
+    if (name.empty() || name.find(' ') != std::string::npos)
+        return false;
+
+    std::wstring tmp;
+    if (!Utf8toWStr(name, tmp) || tmp.empty())
+        return false;
+
+    if (version == AllodsVersion::Classic)
+    {
+        wchar_t const first = tmp[0];
+        wstrToLower(tmp);
+        tmp[0] = first;
+    }
+
+    return WStrToUtf8(tmp, name);
+}
+
+ResponseCodes AllodsCheckServiceName(std::string& name, AllodsVersion version, bool canUseReservedName)
+{
+    if (!AllodsFormatPlayerName(name, version))
+        return CHAR_NAME_NO_NAME;
+
+    ResponseCodes const res = static_cast<ResponseCodes>(ObjectMgr::CheckPlayerName(name, true));
+    if (res != CHAR_NAME_SUCCESS && !(res == CHAR_NAME_RESERVED && canUseReservedName))
+        return res;
+
+    return CHAR_NAME_SUCCESS;
 }
 
 LanguageDesc lang_description[LANGUAGES_COUNT] =

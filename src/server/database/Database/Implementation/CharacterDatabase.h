@@ -351,6 +351,7 @@ enum CharacterDatabaseStatements : uint32
     CHAR_SEL_CHAR_CUSTOMIZE_INFO,
     CHAR_SEL_CHAR_RACE_OR_FACTION_CHANGE_INFOS,
     CHAR_SEL_CHAR_AT_LOGIN_TITLES_MONEY,
+    CHAR_SEL_CHAR_ALLODS, // WoW+Allods: version of a character (AllodsVersionOfCharacter)
     CHAR_SEL_CHAR_COD_ITEM_MAIL,
     CHAR_SEL_CHAR_SOCIAL,
     CHAR_SEL_CHAR_OLD_CHARS,

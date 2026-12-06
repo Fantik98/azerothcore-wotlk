@@ -64,6 +64,9 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
+#include <chrono>        // WoW+Allods: AllodsRecentRenames
+#include <mutex>
+#include <unordered_map>
 
 LoginQueryHolder::LoginQueryHolder(uint32 accountId, ObjectGuid guid)
     : _accountId(accountId), _guid(guid) { }
@@ -288,26 +291,10 @@ void WorldSession::HandleCharEnumOpcode(WorldPacket& /*recvData*/)
     _queryProcessor.AddCallback(CharacterDatabase.AsyncQuery(stmt).WithPreparedCallback(std::bind(&WorldSession::HandleCharEnum, this, std::placeholders::_1)));
 }
 
-// WoW+Allods: name casing on creation. Classic: the first letter keeps the case the player typed, the rest is lower case.
-// Allods: every letter keeps the case the player typed.
-static bool AllodsFormatPlayerName(std::string& name, bool keepAllCase)
-{
-    if (name.empty() || name.find(' ') != std::string::npos)
-        return false;
-
-    std::wstring tmp;
-    if (!Utf8toWStr(name, tmp) || tmp.empty())
-        return false;
-
-    if (!keepAllCase)
-    {
-        wchar_t const first = tmp[0];
-        wstrToLower(tmp);
-        tmp[0] = first;
-    }
-
-    return WStrToUtf8(tmp, name);
-}
+// WoW+Allods: the character services (rename, customize, race/faction change) keep the character's version
+// and use its name rules: AllodsVersion, AllodsVersionOf, AllodsCheckServiceName in ObjectMgr.h. Each service
+// reads characters.allods as the LAST column of its own SELECT (CHAR_SEL_FREE_NAME, CHAR_SEL_CHAR_CUSTOMIZE_INFO,
+// CHAR_SEL_CHAR_RACE_OR_FACTION_CHANGE_INFOS).
 
 void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
 {
@@ -422,7 +409,7 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
     }
 
     // prevent character creating with invalid name (WoW+Allods: keeps the typed case instead of normalizePlayerName)
-    if (!AllodsFormatPlayerName(createInfo->Name, allodsSubclass))
+    if (!AllodsFormatPlayerName(createInfo->Name, allodsSubclass ? AllodsVersion::Allods : AllodsVersion::Classic))
     {
         SendCharCreate(CHAR_NAME_NO_NAME);
         LOG_ERROR("network.opcode", "Account:[{}] but tried to Create character with empty [name] ", GetAccountId());
@@ -767,6 +754,42 @@ void WorldSession::HandleCharDeleteOpcode(WorldPacket& recvData)
     SendCharDelete(CHAR_DELETE_SUCCESS);
 }
 
+// WoW+Allods: a rename is part of the client's "enter world": after the new name the client logs the character in
+// by itself. The player must stay on the character list instead: the login that comes right after a successful
+// rename (same account and character, within AllodsRenameLoginWindow) is refused with LockedForTransfer, and the
+// mod's CharacterSelect.lua closes that message silently. (Cyrillic names stop earlier, at the declined forms.)
+static constexpr std::chrono::seconds AllodsRenameLoginWindow{ 2 };
+static std::mutex AllodsRenameLock;
+static std::unordered_map<uint32 /*accountId*/, std::pair<ObjectGuid::LowType, std::chrono::steady_clock::time_point>> AllodsRecentRenames;
+
+static void AllodsRememberRename(uint32 accountId, ObjectGuid::LowType guid)
+{
+    std::lock_guard<std::mutex> lock(AllodsRenameLock);
+    AllodsRecentRenames[accountId] = { guid, std::chrono::steady_clock::now() };
+}
+
+static bool AllodsIsLoginRightAfterRename(uint32 accountId, ObjectGuid::LowType guid)
+{
+    std::lock_guard<std::mutex> lock(AllodsRenameLock);
+    auto itr = AllodsRecentRenames.find(accountId);
+    if (itr == AllodsRecentRenames.end())
+        return false;
+    auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - itr->second.second);
+    bool const hit = itr->second.first == guid && elapsed <= AllodsRenameLoginWindow;
+    AllodsRecentRenames.erase(itr); // only the very next login
+    if (hit)
+        LOG_INFO("entities.player", "WoW+Allods: account {} login {} ms after a rename refused (the client's automatic login)", accountId, elapsed.count());
+    return hit;
+}
+
+// Cyrillic names: the client sends the declined forms before it logs in, and after a rename the mod's client sends
+// them only when the player presses «Войти в мир» himself - that login must not be refused.
+static void AllodsForgetRename(uint32 accountId)
+{
+    std::lock_guard<std::mutex> lock(AllodsRenameLock);
+    AllodsRecentRenames.erase(accountId);
+}
+
 void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
 {
     if (!sWorld->getBoolConfig(CONFIG_REALM_LOGIN_ENABLED))
@@ -791,6 +814,13 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
     {
         LOG_ERROR("network", "Account ({}) can't login with that character ({}).", GetAccountId(), playerGuid.ToString());
         KickPlayer("Account can't login with this character");
+        return;
+    }
+
+    // WoW+Allods: no automatic login right after a rename (see AllodsRenameLoginWindow)
+    if (AllodsIsLoginRightAfterRename(GetAccountId(), playerGuid.GetCounter()))
+    {
+        SendCharLoginFailed(LoginFailureReason::LockedForTransfer);
         return;
     }
 
@@ -1460,20 +1490,14 @@ void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
              >> renameInfo->Name;
 
     // prevent character rename to invalid name
-    if (!normalizePlayerName(renameInfo->Name))
-    {
-        SendCharRename(CHAR_NAME_NO_NAME, renameInfo.get());
-        return;
-    }
-
-    uint8 res = ObjectMgr::CheckPlayerName(renameInfo->Name, true);
+    // WoW+Allods: the version is known only after the query below, so the name is checked here keeping the typed
+    // case (Allods rule) and gets the casing of the character's version in the callback
+    ResponseCodes res = AllodsCheckServiceName(renameInfo->Name, AllodsVersion::Allods,
+        HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME));
     if (res != CHAR_NAME_SUCCESS)
     {
-        if (res != CHAR_NAME_RESERVED || !HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME))
-        {
-            SendCharRename(ResponseCodes(res), renameInfo.get());
-            return;
-        }
+        SendCharRename(res, renameInfo.get());
+        return;
     }
 
     // Ensure that the character belongs to the current account, that rename at login is enabled
@@ -1483,6 +1507,7 @@ void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
     stmt->SetData(0, renameInfo->Guid.GetCounter());
     stmt->SetData(1, GetAccountId());
     stmt->SetData(2, renameInfo->Name);
+    stmt->SetData(3, renameInfo->Guid.GetCounter()); // WoW+Allods: the character itself may keep its name in another case
 
     _queryProcessor.AddCallback(CharacterDatabase.AsyncQuery(stmt)
         .WithPreparedCallback(std::bind(&WorldSession::HandleCharRenameCallBack, this, renameInfo, std::placeholders::_1)));
@@ -1505,6 +1530,13 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
     if (!(atLoginFlags & AT_LOGIN_RENAME))
     {
         SendCharRename(CHAR_CREATE_ERROR, renameInfo.get());
+        return;
+    }
+
+    // WoW+Allods: name casing of the character's version (the version itself is kept)
+    if (!AllodsFormatPlayerName(renameInfo->Name, AllodsVersionOf(fields[3])))
+    {
+        SendCharRename(CHAR_NAME_NO_NAME, renameInfo.get());
         return;
     }
 
@@ -1534,6 +1566,7 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
 
     LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character [{}] (guid: {}) Changed name to: {}", GetAccountId(), GetRemoteAddress(), oldName, guidLow, renameInfo->Name);
 
+    AllodsRememberRename(GetAccountId(), guidLow); // WoW+Allods: refuse the client's automatic login that follows
     SendCharRename(RESPONSE_SUCCESS, renameInfo.get());
 
     // xinef: update global data
@@ -1542,12 +1575,20 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
 
 void WorldSession::HandleSetPlayerDeclinedNames(WorldPacket& recvData)
 {
-    // pussywizard:
-    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
-        return;
-
     ObjectGuid guid;
     recvData >> guid;
+
+    AllodsForgetRename(GetAccountId()); // WoW+Allods: the login that follows is the player's own (see AllodsForgetRename)
+
+    // pussywizard:
+    // WoW+Allods: the ruRU client always asks for the declined forms after a rename and waits for the answer
+    // («Обновление персонажа...» forever) - with declined names off, answer "done" without saving anything
+    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
+    {
+        recvData.rfinish();
+        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_SUCCESS, guid);
+        return;
+    }
 
     // not accept declined names for unsupported languages
     std::string name;
@@ -1581,20 +1622,61 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPacket& recvData)
         return;
     }
 
+    // WoW+Allods: the declined forms get the name casing of the character's version (as the name itself)
+    AllodsVersion const version = AllodsVersionOfCharacter(guid);
     for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
     {
         recvData >> declinedname.name[i];
-        if (!normalizePlayerName(declinedname.name[i]))
+        if (!AllodsFormatPlayerName(declinedname.name[i], version))
         {
             SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, guid);
             return;
         }
     }
 
-    if (!ObjectMgr::CheckDeclinedNames(wname, declinedname))
+    // WoW+Allods: "is this a declension of the name" ignores the case (мАгИк -> Магика / мАгИка are both fine)
     {
-        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, guid);
-        return;
+        std::wstring lowerName = wname;
+        wstrToLower(lowerName);
+        DeclinedName lowerDeclined;
+        for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
+        {
+            std::wstring w;
+            if (!Utf8toWStr(declinedname.name[i], w))
+            {
+                SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, guid);
+                return;
+            }
+            wstrToLower(w);
+            WStrToUtf8(w, lowerDeclined.name[i]);
+        }
+
+        // WoW+Allods: the declension window is not shown, the client sends its own default forms (as if OK was
+        // pressed). The stock check refuses names with a fleeting vowel (магец -> магца, Павел -> Павла), and the
+        // ruRU client then never lets such a character into the world (it asks for the forms before every login).
+        // Also accepted: every form starts with the name without its last two letters (at least its first letter)
+        // and is at most 3 letters longer than the name.
+        bool fits = ObjectMgr::CheckDeclinedNames(lowerName, lowerDeclined);
+        if (!fits)
+        {
+            std::size_t const stemLen = lowerName.size() > 3 ? lowerName.size() - 2 : 1;
+            std::wstring const stem = lowerName.substr(0, stemLen);
+            fits = true;
+            for (int i = 0; i < MAX_DECLINED_NAME_CASES && fits; ++i)
+            {
+                std::wstring w;
+                fits = Utf8toWStr(lowerDeclined.name[i], w) && w.size() <= lowerName.size() + 3
+                    && w.compare(0, stem.size(), stem) == 0;
+            }
+        }
+
+        if (!fits)
+        {
+            LOG_INFO("entities.player", "WoW+Allods: declined names of {} refused: {} / {} / {} / {} / {}", name,
+                declinedname.name[0], declinedname.name[1], declinedname.name[2], declinedname.name[3], declinedname.name[4]);
+            SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, guid);
+            return;
+        }
     }
 
     for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
@@ -1803,20 +1885,13 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomiz
     atLoginFlags &= ~AT_LOGIN_CUSTOMIZE;
 
     // prevent character rename to invalid name
-    if (!normalizePlayerName(customizeInfo->Name))
-    {
-        SendCharCustomize(CHAR_NAME_NO_NAME, customizeInfo.get());
-        return;
-    }
-
-    ResponseCodes res = static_cast<ResponseCodes>(ObjectMgr::CheckPlayerName(customizeInfo->Name, true));
+    // WoW+Allods: name rules of the character's version (the version itself is kept)
+    ResponseCodes res = AllodsCheckServiceName(customizeInfo->Name, AllodsVersionOf(fields[5]),
+        HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME));
     if (res != CHAR_NAME_SUCCESS)
     {
-        if (res != CHAR_NAME_RESERVED || !HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME))
-        {
-            SendCharCustomize(res, customizeInfo.get());
-            return;
-        }
+        SendCharCustomize(res, customizeInfo.get());
+        return;
     }
 
     // character with this name already exist
@@ -2205,20 +2280,13 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
     }
 
     // prevent character rename to invalid name
-    if (!normalizePlayerName(factionChangeInfo->Name))
-    {
-        SendCharFactionChange(CHAR_NAME_NO_NAME, factionChangeInfo.get());
-        return;
-    }
-
-    ResponseCodes res = static_cast<ResponseCodes>(ObjectMgr::CheckPlayerName(factionChangeInfo->Name, true));
+    // WoW+Allods: name rules of the character's version (the version itself is kept)
+    ResponseCodes res = AllodsCheckServiceName(factionChangeInfo->Name, AllodsVersionOf(fields[3]),
+        HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME));
     if (res != CHAR_NAME_SUCCESS)
     {
-        if (res != CHAR_NAME_RESERVED || !HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME))
-        {
-            SendCharFactionChange(res, factionChangeInfo.get());
-            return;
-        }
+        SendCharFactionChange(res, factionChangeInfo.get());
+        return;
     }
 
     // character with this name already exist
