@@ -23,6 +23,8 @@
 #include "ByteBuffer.h"
 #include "WardenPayloadMgr.h"
 #include <array>
+#include <functional> // WoW+Allods
+#include <vector>     // WoW+Allods
 
 enum WardenOpcodes
 {
@@ -142,9 +144,16 @@ public:
         Rejected    // another file (stock client) or none
     };
     [[nodiscard]] AllodsClientState GetAllodsClientState() const { return _allodsClientState; }
+    // WoW+Allods: in mode 2 the login (AUTH_OK) and the character list are held back until the client has
+    // passed the check; fn runs on a pass, is dropped on a fail
+    void AddAllodsOnVerified(std::function<void()> fn) { _allodsOnVerified.push_back(std::move(fn)); }
 
 private:
+    void SetAllodsClientState(bool passed);  // WoW+Allods: verdict of the mod client check
+
     AllodsClientState _allodsClientState = AllodsClientState::Unknown; // WoW+Allods
+    std::vector<std::function<void()>> _allodsOnVerified; // WoW+Allods: held back until the verdict
+    uint32 _allodsWaitTimer = 0;             // WoW+Allods: time since connect without a verdict
 
     WorldSession* _session;
     WardenPayloadMgr _payloadMgr;

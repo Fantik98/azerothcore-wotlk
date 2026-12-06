@@ -252,6 +252,27 @@ void WorldSession::HandleCharEnum(PreparedQueryResult result)
 
 void WorldSession::HandleCharEnumOpcode(WorldPacket& /*recvData*/)
 {
+    // WoW+Allods: in mode 2 the character list is sent only to a client that has passed the mod client check
+    // (normally it cannot ask before, AUTH_OK waits for the check too: WorldSession::InitializeSessionCallback);
+    // Warden sends the list on a pass, disconnects on a fail or after 15 s without an answer (Warden.cpp)
+    if (_warden && sWardenCheckMgr->GetAllodsClientCheckId() && WardenCheckMgr::GetAllodsClientCheckMode() == 2)
+    {
+        switch (_warden->GetAllodsClientState())
+        {
+            case Warden::AllodsClientState::Unknown:
+                _warden->AddAllodsOnVerified([this]()
+                {
+                    WorldPacket request(CMSG_CHAR_ENUM, 0);
+                    HandleCharEnumOpcode(request);
+                });
+                return;
+            case Warden::AllodsClientState::Rejected:
+                return;
+            default:
+                break;
+        }
+    }
+
     CharacterDatabasePreparedStatement* stmt = nullptr;
 
     /// get all the data necessary for loading all characters (along with their pets) on the account

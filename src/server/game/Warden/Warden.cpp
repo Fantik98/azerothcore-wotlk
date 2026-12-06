@@ -24,9 +24,34 @@
 #include "Opcodes.h"
 #include "Player.h"
 #include "SharedDefines.h"
+#include "WardenCheckMgr.h" // WoW+Allods
 #include "World.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+
+// WoW+Allods: a client that has not answered the mod client check by then is disconnected (mode 2)
+static constexpr uint32 ALLODS_CLIENT_CHECK_TIMEOUT = 15 * IN_MILLISECONDS;
+
+// WoW+Allods: the mod client check has been answered. A client without the mod (or another version of it)
+// is disconnected in mode 2; what was held back for the verdict (login, character list) runs now.
+void Warden::SetAllodsClientState(bool passed)
+{
+    _allodsClientState = passed ? AllodsClientState::Verified : AllodsClientState::Rejected;
+    std::vector<std::function<void()>> held;
+    held.swap(_allodsOnVerified);
+    if (passed)
+    {
+        LOG_INFO("warden", "WoW+Allods: account {} uses the mod client", _session->GetAccountId());
+        for (std::function<void()> const& fn : held)
+            fn();
+        return;
+    }
+
+    LOG_INFO("warden", "WoW+Allods: account {} ({}) uses a client without the mod or another version of it",
+        _session->GetAccountId(), _session->GetRemoteAddress());
+    if (WardenCheckMgr::GetAllodsClientCheckMode() == 2)
+        _session->AllodsRejectClient("WoW+Allods: client without the mod");
+}
 
 Warden::Warden() : _session(nullptr), _checkTimer(10000/*10 sec*/), _clientResponseTimer(0),
     _dataSent(false), _module(nullptr), _initialized(false), _interrupted(false), _checkInProgress(false)
@@ -97,6 +122,22 @@ void Warden::RequestModule()
 
 void Warden::Update(uint32 const diff)
 {
+    // WoW+Allods: counts from connect, also while the Warden module is still being set up
+    if (_allodsClientState == AllodsClientState::Unknown && sWardenCheckMgr->GetAllodsClientCheckId()
+        && WardenCheckMgr::GetAllodsClientCheckMode() == 2)
+    {
+        _allodsWaitTimer += diff;
+        if (_allodsWaitTimer >= ALLODS_CLIENT_CHECK_TIMEOUT)
+        {
+            LOG_INFO("warden", "WoW+Allods: account {} ({}) did not answer the mod client check in {} s",
+                _session->GetAccountId(), _session->GetRemoteAddress(), ALLODS_CLIENT_CHECK_TIMEOUT / IN_MILLISECONDS);
+            _allodsClientState = AllodsClientState::Rejected;
+            _allodsOnVerified.clear();
+            _session->AllodsRejectClient("WoW+Allods: mod client check timed out");
+            return;
+        }
+    }
+
     if (!_initialized)
     {
         return;

@@ -52,6 +52,7 @@
 #include "Tokenize.h"
 #include "Vehicle.h"
 #include "WardenWin.h"
+#include "WardenCheckMgr.h" // WoW+Allods
 #include "World.h"
 #include "WorldGlobals.h"
 #include "WorldPacket.h"
@@ -893,6 +894,21 @@ void WorldSession::KickPlayer(std::string const& reason, bool setKicked)
         SetKicked(true); // pussywizard: the session won't be left ingame for 60 seconds and to also kick offline session
 }
 
+void WorldSession::AllodsRejectClient(std::string const& reason)
+{
+    if (m_Socket)
+    {
+        LOG_INFO("network.kick", "Account: {} rejected: {}", GetAccountId(), reason);
+
+        WorldPacket packet(SMSG_AUTH_RESPONSE, 1);
+        packet << uint8(AUTH_VERSION_MISMATCH);
+        SendPacket(&packet);
+        m_Socket->DelayedCloseSocket(); // closes once the answer has been sent
+    }
+
+    SetKicked(true);
+}
+
 bool WorldSession::ValidateHyperlinksAndMaybeKick(std::string_view str)
 {
     if (Acore::Hyperlinks::CheckAllLinks(str))
@@ -1594,27 +1610,48 @@ void WorldSession::InitializeSessionCallback(CharacterDatabaseQueryHolder const&
     LoadAccountData(realmHolder.GetPreparedResult(AccountInfoQueryHolderPerRealm::GLOBAL_ACCOUNT_DATA), GLOBAL_CACHE_MASK);
     LoadTutorialsData(realmHolder.GetPreparedResult(AccountInfoQueryHolderPerRealm::TUTORIALS));
 
-    if (!sToCloud9Sidecar->ClusterModeEnabled())
+    auto finish = [this, clientCacheVersion]()
     {
-        if (!m_inQueue)
+        if (!sToCloud9Sidecar->ClusterModeEnabled())
         {
-            SendAuthResponse(AUTH_OK, true);
+            if (!m_inQueue)
+            {
+                SendAuthResponse(AUTH_OK, true);
+            }
+            else
+            {
+                SendAuthWaitQueue(0);
+            }
         }
-        else
+
+        SetInQueue(false);
+        ResetTimeOutTime(false);
+
+        if (!sToCloud9Sidecar->ClusterModeEnabled())
         {
-            SendAuthWaitQueue(0);
+            SendAddonsInfo();
+            SendClientCacheVersion(clientCacheVersion);
+            SendTutorialsData();
+        }
+    };
+
+    // WoW+Allods: in mode 2 the client is let in (AUTH_OK → character screen) only after it has passed the
+    // mod client check; meanwhile it stays on «connecting», a client without the mod is disconnected there (Warden.cpp)
+    if (_warden && sWardenCheckMgr->GetAllodsClientCheckId() && WardenCheckMgr::GetAllodsClientCheckMode() == 2)
+    {
+        switch (_warden->GetAllodsClientState())
+        {
+            case Warden::AllodsClientState::Unknown:
+                _warden->AddAllodsOnVerified(std::move(finish));
+                return;
+            case Warden::AllodsClientState::Rejected: // already refused before the account data was loaded
+                return;
+            default:
+                break;
         }
     }
 
-    SetInQueue(false);
-    ResetTimeOutTime(false);
-
-    if (!sToCloud9Sidecar->ClusterModeEnabled())
-    {
-        SendAddonsInfo();
-        SendClientCacheVersion(clientCacheVersion);
-        SendTutorialsData();
-    }
+    finish();
 }
 
 void WorldSession::HandleTC9PrepareForRedirect(WorldPacket& /*recvData*/)

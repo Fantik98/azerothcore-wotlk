@@ -252,6 +252,12 @@ void WardenWin::HandleHashResult(ByteBuffer& buff)
     _outputCrypto.Init(_outputKey);
 
     _initialized = true;
+
+    // WoW+Allods: the first request is normally sent 10 s after init; send the mod client check on the
+    // next session update (after the init packet sent right after this), while the character list waits for it
+    if (sWardenCheckMgr->GetAllodsClientCheckId() && _allodsClientState == AllodsClientState::Unknown
+        && WardenCheckMgr::GetAllodsClientCheckMode() != 0)
+        _checkTimer = 0;
 }
 
 /**
@@ -801,18 +807,7 @@ void WardenWin::HandleData(ByteBuffer& buff)
     // WoW+Allods: the mod client check. A client without the mod (or another version of it) is disconnected
     // in mode 2; characters can be created only after a passed check (WorldSession::HandleCharCreateOpcode).
     if (allodsPassed && !_interrupted && _allodsClientState == AllodsClientState::Unknown)
-    {
-        _allodsClientState = *allodsPassed ? AllodsClientState::Verified : AllodsClientState::Rejected;
-        if (*allodsPassed)
-            LOG_INFO("warden", "WoW+Allods: account {} uses the mod client", _session->GetAccountId());
-        else
-        {
-            LOG_INFO("warden", "WoW+Allods: account {} ({}) uses a client without the mod or another version of it",
-                _session->GetAccountId(), _session->GetRemoteAddress());
-            if (WardenCheckMgr::GetAllodsClientCheckMode() == 2)
-                _session->KickPlayer("WoW+Allods: client without the mod");
-        }
-    }
+        SetAllodsClientState(*allodsPassed);
 
     if (_interrupted)
     {

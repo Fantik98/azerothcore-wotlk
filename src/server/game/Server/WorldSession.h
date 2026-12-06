@@ -552,6 +552,9 @@ public:
     void LogoutPlayer(bool save, bool redirecting = false);
     void KickPlayer(bool setKicked = true) { return this->KickPlayer("Unknown reason", setKicked); }
     void KickPlayer(std::string const& reason, bool setKicked = true);
+    // WoW+Allods: refuses a client that has not passed the mod client check (before AUTH_OK): the client shows
+    // «wrong game version» instead of «disconnected» and stays on the login screen
+    void AllodsRejectClient(std::string const& reason);
 
     // Returns true if all contained hyperlinks are valid
     // May kick player on false depending on world config (handler should abort)
