@@ -1489,6 +1489,22 @@ void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
     recvData >> renameInfo->Guid
              >> renameInfo->Name;
 
+    // WoW+Allods: the client refuses by itself a new name equal to the current one in another case (мАг for Маг).
+    // So the mod's client (CharacterSelect.lua, RenameCharacter) appends one marker letter, as on creation
+    // (a/o/e/u, Russian or English), and the server removes it here. No marker = invalid request.
+    {
+        std::wstring wname;
+        wchar_t const marker = (Utf8toWStr(renameInfo->Name, wname) && wname.size() >= 2) ? wname.back() : 0;
+        if (marker != 0x0430 && marker != 0x043E && marker != 0x0435 && marker != 0x0443
+            && marker != L'a' && marker != L'o' && marker != L'e' && marker != L'u')
+        {
+            SendCharRename(CHAR_NAME_INVALID_CHARACTER, renameInfo.get());
+            return;
+        }
+        wname.pop_back();
+        WStrToUtf8(wname, renameInfo->Name);
+    }
+
     // prevent character rename to invalid name
     // WoW+Allods: the version is known only after the query below, so the name is checked here keeping the typed
     // case (Allods rule) and gets the casing of the character's version in the callback
