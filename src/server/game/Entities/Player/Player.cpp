@@ -10491,6 +10491,10 @@ void Player::SetRestBonus(float restBonusNew)
     if (GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL))
         restBonusNew = 0;
 
+    // WoW+Allods: no rested XP
+    if (IsAllodsSubclass())
+        restBonusNew = 0;
+
     if (restBonusNew < 0)
         restBonusNew = 0;
 
@@ -16466,7 +16470,8 @@ void Player::SetRestFlag(RestFlag restFlag, uint32 triggerId /*= 0*/)
     uint32 oldRestMask = _restFlagMask;
     _restFlagMask |= restFlag;
 
-    if (!oldRestMask && _restFlagMask) // only set flag/time on the first rest state
+    // WoW+Allods: no resting for Allods characters; the mask only tells where the player is
+    if (!oldRestMask && _restFlagMask && !IsAllodsSubclass()) // only set flag/time on the first rest state
     {
         _restTime = GameTime::GetGameTime().count();
         SetPlayerFlag(PLAYER_FLAGS_RESTING);
