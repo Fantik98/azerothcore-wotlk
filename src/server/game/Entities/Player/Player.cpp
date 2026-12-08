@@ -18,6 +18,7 @@
 #include "Player.h"
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
+#include "AllodsAttackSpells.h"
 #include "AreaDefines.h"
 #include "ArenaSeasonMgr.h"
 #include "ArenaSpectator.h"
@@ -3199,19 +3200,6 @@ bool Player::IsAllodsForbiddenRank(uint32 spellId) const
     return false;
 }
 
-// WoW+Allods: «Атака» variants (must match make_attack.py and allods_spells.cpp)
-static constexpr uint32 ALLODS_ATTACK_FIST     = 90100;
-static constexpr uint32 ALLODS_ATTACK_SWORD    = 90101;
-static constexpr uint32 ALLODS_ATTACK_STAFF    = 90102;
-static constexpr uint32 ALLODS_ATTACK_HAMMER   = 90103;
-static constexpr uint32 ALLODS_ATTACK_DAGGER   = 90104;
-static constexpr uint32 ALLODS_ATTACK_KNUCKLES = 90105;
-static constexpr uint32 ALLODS_ATTACK_AXE      = 90106;
-static constexpr uint32 ALLODS_SHOT_BOW        = 90110;
-static constexpr uint32 ALLODS_SHOT_CROSSBOW   = 90111;
-static constexpr std::array<uint32, 7> ALLODS_MELEE_ATTACKS = { ALLODS_ATTACK_FIST, ALLODS_ATTACK_SWORD, ALLODS_ATTACK_STAFF,
-    ALLODS_ATTACK_HAMMER, ALLODS_ATTACK_DAGGER, ALLODS_ATTACK_KNUCKLES, ALLODS_ATTACK_AXE };
-static constexpr std::array<uint32, 2> ALLODS_RANGED_ATTACKS = { ALLODS_SHOT_BOW, ALLODS_SHOT_CROSSBOW };
 // WoW auto-attack spells that Allods characters must not have: Auto Attack, Auto Shot, Shoot (wand)
 static constexpr std::array<uint32, 3> ALLODS_NO_AUTO_ATTACK = { 6603, 75, 5019 };
 
