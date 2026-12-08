@@ -519,6 +519,13 @@ void vutf8printf(FILE* out, char const* str, va_list* ap)
         temp_len = 32 * 1024 - 1;
     }
 
+    // WoW+Allods: worldserver switches its console to UTF-8 (CliRunnable.cpp), OEM text would be unreadable there
+    if (GetConsoleOutputCP() == CP_UTF8)
+    {
+        fwrite(temp_buf, 1, strnlen(temp_buf, sizeof(temp_buf)), out);
+        return;
+    }
+
     std::size_t wtemp_len = 32 * 1024 - 1;
     Utf8toWStr(temp_buf, temp_len, wtemp_buf, wtemp_len);
 
