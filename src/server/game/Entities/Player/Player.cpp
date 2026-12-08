@@ -12010,6 +12010,12 @@ void Player::LearnDefaultSkills()
 
         LearnDefaultSkill(skillId, itr->Rank);
     }
+
+    // WoW+Allods: all weapon types the class can use, no weapon masters needed (dual wield is an ability, not a weapon type)
+    if (IsAllodsSubclass())
+        for (SkillLineEntry const* skill : sSkillLineStore)
+            if (skill->categoryId == SKILL_CATEGORY_WEAPON && skill->id != SKILL_DUAL_WIELD && !HasSkill(skill->id))
+                LearnDefaultSkill(skill->id, 0); // does nothing if the race/class cannot have it
 }
 
 void Player::LearnDefaultSkill(uint32 skillId, uint16 rank)
@@ -12032,7 +12038,7 @@ void Player::LearnDefaultSkill(uint32 skillId, uint16 rank)
             {
                 skillValue = maxValue;
             }
-            else if (rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
+            else if ((rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || IsAllodsSubclass()) // WoW+Allods: always at the maximum
             {
                 skillValue = maxValue;
             }
