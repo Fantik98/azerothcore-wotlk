@@ -3149,29 +3149,32 @@ void Player::SendLearnPacket(uint32 spellId, bool learn)
     }
 }
 
-// WoW+Allods: WoW spell -> Allods copy, loaded once from acore_world.allods_spell_swap
+// WoW+Allods: WoW spell -> Allods copy (acore_world.allods_spell_swap), filled at startup, read-only afterwards
+static std::unordered_map<uint32, uint32> allodsSpellSwaps;
+
+void Player::LoadAllodsSpellSwaps()
+{
+    allodsSpellSwaps.clear();
+
+    if (QueryResult result = WorldDatabase.Query("SELECT `spell_wow`, `spell_allods` FROM `allods_spell_swap`"))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            allodsSpellSwaps[fields[0].Get<uint32>()] = fields[1].Get<uint32>();
+        } while (result->NextRow());
+    }
+
+    LOG_INFO("server.loading", ">> WoW+Allods: loaded {} spell swaps", allodsSpellSwaps.size());
+}
+
 uint32 Player::GetAllodsSpell(uint32 spellId) const
 {
     if (!m_allodsSubclass)
         return spellId;
 
-    static std::unordered_map<uint32, uint32> const swapMap = []()
-    {
-        std::unordered_map<uint32, uint32> map;
-        if (QueryResult result = WorldDatabase.Query("SELECT `spell_wow`, `spell_allods` FROM `allods_spell_swap`"))
-        {
-            do
-            {
-                Field* fields = result->Fetch();
-                map[fields[0].Get<uint32>()] = fields[1].Get<uint32>();
-            } while (result->NextRow());
-        }
-        LOG_INFO("server.loading", ">> WoW+Allods: loaded {} spell swaps", map.size());
-        return map;
-    }();
-
-    auto itr = swapMap.find(spellId);
-    return itr != swapMap.end() ? itr->second : spellId;
+    auto itr = allodsSpellSwaps.find(spellId);
+    return itr != allodsSpellSwaps.end() ? itr->second : spellId;
 }
 
 // WoW+Allods: class spell of rank 2+ (talent ranks excluded) - not learnable by Allods characters

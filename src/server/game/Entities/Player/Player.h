@@ -1722,6 +1722,7 @@ public:
     // WoW+Allods: an Allods-subclass character gets Allods copies instead of WoW spells (table acore_world.allods_spell_swap)
     void SetAllodsSubclass(bool allods) { m_allodsSubclass = allods; }
     [[nodiscard]] bool IsAllodsSubclass() const { return m_allodsSubclass; }
+    static void LoadAllodsSpellSwaps(); // once at server startup (mod-allods)
     [[nodiscard]] uint32 GetAllodsSpell(uint32 spellId) const;
     // WoW+Allods: Allods characters learn class spells only at rank 1 (talent ranks are not affected)
     [[nodiscard]] bool IsAllodsForbiddenRank(uint32 spellId) const;
