@@ -18,6 +18,7 @@
 #ifndef _ALLODS_ATTACK_SPELLS_H
 #define _ALLODS_ATTACK_SPELLS_H
 
+#include "DataMap.h"
 #include "Define.h"
 #include <array>
 
@@ -35,5 +36,20 @@ inline constexpr uint32 ALLODS_SHOT_CROSSBOW   = 90111;
 inline constexpr std::array<uint32, 7> ALLODS_MELEE_ATTACKS = { ALLODS_ATTACK_FIST, ALLODS_ATTACK_SWORD, ALLODS_ATTACK_STAFF,
     ALLODS_ATTACK_HAMMER, ALLODS_ATTACK_DAGGER, ALLODS_ATTACK_KNUCKLES, ALLODS_ATTACK_AXE };
 inline constexpr std::array<uint32, 2> ALLODS_RANGED_ATTACKS = { ALLODS_SHOT_BOW, ALLODS_SHOT_CROSSBOW };
+
+class Unit;
+
+// WoW+Allods: combat stance and red target circle of an Allods character (the attack state without white hits).
+// On = the character has hit somebody in this fight and the selected enemy is in combat with it.
+// Called on events: a hit, a unit enters or leaves combat, the target is changed, control is regained.
+// Does nothing for units that are not Allods characters. hitUnit: the enemy just hit by the character's own spell.
+void AllodsUpdateAttackState(Unit* unit, Unit* hitUnit = nullptr);
+
+// in Player::CustomData: the first hit of the current fight is made; cleared on leaving combat (mod-allods)
+inline constexpr char ALLODS_FIGHTING_KEY[] = "allods_fighting";
+struct AllodsFighting : public DataMap::Base
+{
+    bool active = false;
+};
 
 #endif

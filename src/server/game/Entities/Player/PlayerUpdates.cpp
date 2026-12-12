@@ -157,7 +157,9 @@ void Player::Update(uint32 p_time)
 
     m_achievementMgr->Update(p_time);
 
-    if (HasUnitState(UNIT_STATE_MELEE_ATTACKING) && !HasUnitState(UNIT_STATE_CASTING) && !HasUnitState(UNIT_STATE_CHARGING))
+    // WoW+Allods: Allods characters enter the attack state (combat stance, red target circle) but never swing,
+    // so there are no "out of range" / "wrong facing" swing errors either
+    if (!IsAllodsSubclass() && HasUnitState(UNIT_STATE_MELEE_ATTACKING) && !HasUnitState(UNIT_STATE_CASTING) && !HasUnitState(UNIT_STATE_CHARGING))
     {
         if (Unit* victim = GetVictim())
         {

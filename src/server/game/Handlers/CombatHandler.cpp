@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "AllodsAttackSpells.h"
 #include "CombatPackets.h"
 #include "CreatureAI.h"
 #include "Log.h"
@@ -62,6 +63,15 @@ void WorldSession::HandleAttackSwingOpcode(WorldPacket& recvData)
         }
     }
 
+    // WoW+Allods: this request does not start the attack state, a hit does (the client casts «Атака» on a right click)
+    if (_player->IsAllodsSubclass())
+    {
+        AllodsUpdateAttackState(_player);
+        if (_player->GetVictim() != pEnemy && !_player->AttackStop())
+            _player->SendMeleeAttackStop(pEnemy);
+        return;
+    }
+
     // Attack() also returns false when already melee attacking pEnemy
     if (!_player->Attack(pEnemy, true) &&
         !(_player->GetVictim() == pEnemy && _player->HasUnitState(UNIT_STATE_MELEE_ATTACKING)))
@@ -74,6 +84,7 @@ void WorldSession::HandleAttackSwingOpcode(WorldPacket& recvData)
 void WorldSession::HandleAttackStopOpcode(WorldPacket& /*recvData*/)
 {
     GetPlayer()->AttackStop();
+    AllodsUpdateAttackState(GetPlayer()); // WoW+Allods: an enemy in combat stays under attack while it is selected
 }
 
 void WorldSession::HandleSetSheathedOpcode(WorldPackets::Combat::SetSheathed& packet)

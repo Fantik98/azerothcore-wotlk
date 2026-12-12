@@ -16,6 +16,7 @@
  */
 
 #include "Unit.h"
+#include "AllodsAttackSpells.h"
 #include "AbstractFollower.h"
 #include "AreaDefines.h"
 #include "ArenaSpectator.h"
@@ -7376,10 +7377,6 @@ bool Unit::Attack(Unit* victim, bool meleeAttack)
         return false;
     }
 
-    // WoW+Allods: Allods-subclass characters never start auto-attack (combat/target still work)
-    if (IsPlayer() && ToPlayer()->IsAllodsSubclass())
-        meleeAttack = false;
-
     // creatures should not try to attack the player during polymorph
     if (creature && creature->IsPolymorphed())
     {
@@ -14331,6 +14328,8 @@ void Unit::SetControlled(bool apply, UnitState state, Unit* source /*= nullptr*/
                 SetFeared(true, source, isFear);
             }
         }
+
+        AllodsUpdateAttackState(this); // WoW+Allods: control is regained
     }
 }
 

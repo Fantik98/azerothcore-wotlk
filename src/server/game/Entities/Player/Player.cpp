@@ -3203,6 +3203,35 @@ bool Player::IsAllodsForbiddenRank(uint32 spellId) const
 // WoW auto-attack spells that Allods characters must not have: Auto Attack, Auto Shot, Shoot (wand)
 static constexpr std::array<uint32, 3> ALLODS_NO_AUTO_ATTACK = { 6603, 75, 5019 };
 
+void AllodsUpdateAttackState(Unit* unit, Unit* hitUnit /*= nullptr*/)
+{
+    Player* player = unit ? unit->ToPlayer() : nullptr;
+    if (!player || !player->IsAllodsSubclass() || !player->IsInWorld())
+        return;
+
+    AllodsFighting* fighting = player->CustomData.GetDefault<AllodsFighting>(ALLODS_FIGHTING_KEY);
+    if (hitUnit && player->IsInCombat())
+        fighting->active = true;
+
+    if (!player->IsAlive() || player->IsCharmed() || player->GetVehicle() || player->HasUnitState(UNIT_STATE_CONTROLLED | UNIT_STATE_DIED))
+        return;
+
+    auto isEnemyInCombat = [player, fighting](Unit* enemy)
+    {
+        return enemy && fighting->active && enemy->IsAlive() && player->IsInCombatWith(enemy) && player->IsValidAttackTarget(enemy);
+    };
+
+    // the selected enemy first; otherwise the one hit or already under attack keeps the combat stance
+    Unit* target = player->GetSelectedUnit();
+    if (!isEnemyInCombat(target))
+        target = hitUnit ? hitUnit : player->GetVictim();
+
+    if (isEnemyInCombat(target))
+        player->Attack(target, true);
+    else
+        player->AttackStop();
+}
+
 bool Player::IsAllodsAttackSpell(uint32 spellId)
 {
     return std::find(ALLODS_MELEE_ATTACKS.begin(), ALLODS_MELEE_ATTACKS.end(), spellId) != ALLODS_MELEE_ATTACKS.end()

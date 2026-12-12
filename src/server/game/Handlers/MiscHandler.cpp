@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "AllodsAttackSpells.h"
 #include "AccountMgr.h"
 #include "BattlefieldMgr.h"
 #include "RBAC.h"
@@ -537,6 +538,7 @@ void WorldSession::HandleSetSelectionOpcode(WorldPacket& recv_data)
     recv_data >> guid;
 
     _player->SetSelection(guid);
+    AllodsUpdateAttackState(_player); // WoW+Allods
 
     // Change target of current autoshoot spell
     if (guid)

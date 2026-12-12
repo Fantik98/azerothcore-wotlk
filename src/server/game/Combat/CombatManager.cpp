@@ -24,6 +24,7 @@
  */
 
 #include "CombatManager.h"
+#include "AllodsAttackSpells.h"
 #include "Containers.h"
 #include "Creature.h"
 #include "CreatureAI.h"
@@ -93,6 +94,10 @@ void CombatReference::EndCombat()
     if (needSecondAI)
         if (UnitAI* secondAI = second->GetAI())
             secondAI->JustExitedCombat();
+
+    // WoW+Allods: the enemy left combat
+    AllodsUpdateAttackState(first);
+    AllodsUpdateAttackState(second);
 
     // ...and finally clean up the reference object
     // CombatReference has no virtual destructor, so a PvP ref must be deleted as its real type
@@ -260,6 +265,10 @@ bool CombatManager::SetInCombatWith(Unit* who, bool addSecondUnitSuppressed)
         NotifyAICombat(_owner, who);
     if (needOtherAI)
         NotifyAICombat(who, _owner);
+
+    // WoW+Allods: the enemy entered combat
+    AllodsUpdateAttackState(_owner);
+    AllodsUpdateAttackState(who);
 
     return IsInCombatWith(who);
 }

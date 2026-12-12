@@ -16,6 +16,7 @@
  */
 
 #include "Spell.h"
+#include "AllodsAttackSpells.h"
 #include "ArenaSpectator.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
@@ -2657,6 +2658,19 @@ static void AllodsRewardAttackRage(Unit* caster, uint32 damage, bool crit)
     caster->RewardRage(damage, weaponSpeedHitFactor, true);
 }
 
+// WoW+Allods: is this hit the character's own attack? (starts the combat stance, see AllodsUpdateAttackState)
+// The touch counts, not the damage: Ice Stream counts at once.
+static bool IsAllodsOwnAttack(Spell const* spell, SpellInfo const* triggeredByAura)
+{
+    // procs are not the character's own attack, ticks of a channeled spell (Blizzard) are
+    if (spell->IsTriggered() && !(triggeredByAura && triggeredByAura->IsChanneled()))
+        return false;
+
+    // not an attack: Polymorph, Sap (stop the attack), Hunter's Mark, Mind Soothe (do not start a fight)
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    return !spellInfo->IsPositive() && !spellInfo->HasAttribute(SPELL_ATTR0_CANCELS_AUTO_ATTACK_COMBAT) && spellInfo->HasInitialAggro();
+}
+
 void Spell::DoAllEffectOnTarget(TargetInfo* target)
 {
     Unit* unitCaster = m_caster->ToUnit();
@@ -3153,6 +3167,9 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
         }
 
         CallScriptAfterHitHandlers();
+
+        if (missInfo == SPELL_MISS_NONE && unitCaster && spellHitTarget != unitCaster && IsAllodsOwnAttack(this, m_triggeredByAuraSpell.spellInfo))
+            AllodsUpdateAttackState(unitCaster, spellHitTarget);
     }
 }
 
@@ -4777,7 +4794,10 @@ void Spell::finish(bool ok)
 
     // Stop Attack for some spells
     if (m_spellInfo->HasAttribute(SPELL_ATTR0_CANCELS_AUTO_ATTACK_COMBAT))
+    {
         unitCaster->AttackStop();
+        AllodsUpdateAttackState(unitCaster); // WoW+Allods: no white hits to stop, the stance stays
+    }
 }
 
 void Spell::WriteCastResultInfo(WorldPacket& data, Player* caster, SpellInfo const* spellInfo, uint8 castCount,
