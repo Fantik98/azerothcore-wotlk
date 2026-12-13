@@ -708,7 +708,9 @@ enum class AllodsVersion : uint8
     Allods  = 1
 };
 
-AllodsVersion AllodsVersionOf(Field const& allodsField);
+// The name rules of the Allods classes (CLASS_ALLODS_FIRST..CLASS_ALLODS_LAST) are always Allods, whatever characters.allods
+// says (the class decides only the name rules here, characters.allods itself is never changed).
+AllodsVersion AllodsVersionOf(Field const& allodsField, ObjectGuid guid);
 // online: from the Player object, offline: one synchronous query (for GM commands)
 AllodsVersion AllodsVersionOfCharacter(ObjectGuid guid);
 // Name casing of a version. Classic: the first letter keeps the case the player typed, the rest is lower case.

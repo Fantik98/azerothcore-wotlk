@@ -231,22 +231,33 @@ bool normalizePlayerName(std::string& name)
 }
 
 // WoW+Allods: version of a character and the name rules of the services (see ObjectMgr.h)
-AllodsVersion AllodsVersionOf(Field const& allodsField)
+static bool AllodsIsAllodsClass(uint8 playerClass)
 {
-    return allodsField.Get<uint8>() == 1 ? AllodsVersion::Allods : AllodsVersion::Classic;
+    return playerClass >= CLASS_ALLODS_FIRST && playerClass <= CLASS_ALLODS_LAST;
+}
+
+static bool AllodsIsAllodsClassOf(ObjectGuid guid)
+{
+    CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByGuid(guid);
+    return entry && AllodsIsAllodsClass(entry->Class);
+}
+
+AllodsVersion AllodsVersionOf(Field const& allodsField, ObjectGuid guid)
+{
+    return (allodsField.Get<uint8>() == 1 || AllodsIsAllodsClassOf(guid)) ? AllodsVersion::Allods : AllodsVersion::Classic;
 }
 
 AllodsVersion AllodsVersionOfCharacter(ObjectGuid guid)
 {
     if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))
-        return player->IsAllodsSubclass() ? AllodsVersion::Allods : AllodsVersion::Classic;
+        return (player->IsAllodsSubclass() || AllodsIsAllodsClass(player->getClass())) ? AllodsVersion::Allods : AllodsVersion::Classic;
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_ALLODS);
     stmt->SetData(0, guid.GetCounter());
     if (PreparedQueryResult result = CharacterDatabase.Query(stmt))
-        return AllodsVersionOf((*result)[0]);
+        return AllodsVersionOf((*result)[0], guid);
 
-    return AllodsVersion::Classic;
+    return AllodsIsAllodsClassOf(guid) ? AllodsVersion::Allods : AllodsVersion::Classic;
 }
 
 bool AllodsFormatPlayerName(std::string& name, AllodsVersion version)

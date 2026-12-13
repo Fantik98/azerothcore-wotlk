@@ -408,8 +408,10 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         WStrToUtf8(wname, createInfo->Name);
     }
 
-    // prevent character creating with invalid name (WoW+Allods: keeps the typed case instead of normalizePlayerName)
-    if (!AllodsFormatPlayerName(createInfo->Name, allodsSubclass ? AllodsVersion::Allods : AllodsVersion::Classic))
+    // prevent character creating with invalid name (WoW+Allods: keeps the typed case instead of normalizePlayerName;
+    // the Allods classes always use the Allods name rules, see AllodsVersionOf)
+    bool const allodsNameRules = allodsSubclass || (createInfo->Class >= CLASS_ALLODS_FIRST && createInfo->Class <= CLASS_ALLODS_LAST);
+    if (!AllodsFormatPlayerName(createInfo->Name, allodsNameRules ? AllodsVersion::Allods : AllodsVersion::Classic))
     {
         SendCharCreate(CHAR_NAME_NO_NAME);
         LOG_ERROR("network.opcode", "Account:[{}] but tried to Create character with empty [name] ", GetAccountId());
@@ -1550,7 +1552,7 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
     }
 
     // WoW+Allods: name casing of the character's version (the version itself is kept)
-    if (!AllodsFormatPlayerName(renameInfo->Name, AllodsVersionOf(fields[3])))
+    if (!AllodsFormatPlayerName(renameInfo->Name, AllodsVersionOf(fields[3], renameInfo->Guid)))
     {
         SendCharRename(CHAR_NAME_NO_NAME, renameInfo.get());
         return;
@@ -1902,7 +1904,7 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomiz
 
     // prevent character rename to invalid name
     // WoW+Allods: name rules of the character's version (the version itself is kept)
-    ResponseCodes res = AllodsCheckServiceName(customizeInfo->Name, AllodsVersionOf(fields[5]),
+    ResponseCodes res = AllodsCheckServiceName(customizeInfo->Name, AllodsVersionOf(fields[5], customizeInfo->Guid),
         HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME));
     if (res != CHAR_NAME_SUCCESS)
     {
@@ -2297,7 +2299,7 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
 
     // prevent character rename to invalid name
     // WoW+Allods: name rules of the character's version (the version itself is kept)
-    ResponseCodes res = AllodsCheckServiceName(factionChangeInfo->Name, AllodsVersionOf(fields[3]),
+    ResponseCodes res = AllodsCheckServiceName(factionChangeInfo->Name, AllodsVersionOf(fields[3], factionChangeInfo->Guid),
         HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_RESERVEDNAME));
     if (res != CHAR_NAME_SUCCESS)
     {
