@@ -5478,6 +5478,7 @@ void Player::GetDodgeFromAgility(float& diminishing, float& nondiminishing)
 
     uint8 level = GetLevel();
     uint32 pclass = getClass();
+    uint32 statClass = StatClass(pclass); // WoW+Allods: an Allods class uses the coefficients of its WoW class
 
     if (level > GT_MAX_LEVEL)
         level = GT_MAX_LEVEL;
@@ -5492,8 +5493,8 @@ void Player::GetDodgeFromAgility(float& diminishing, float& nondiminishing)
     float bonus_agility = GetStat(STAT_AGILITY) - base_agility;
 
     // calculate diminishing (green in char screen) and non-diminishing (white) contribution
-    diminishing = 100.0f * bonus_agility * dodgeRatio->ratio * crit_to_dodge[pclass - 1];
-    nondiminishing = 100.0f * (dodge_base[pclass - 1] + base_agility * dodgeRatio->ratio * crit_to_dodge[pclass - 1]);
+    diminishing = 100.0f * bonus_agility * dodgeRatio->ratio * crit_to_dodge[statClass - 1];
+    nondiminishing = 100.0f * (dodge_base[statClass - 1] + base_agility * dodgeRatio->ratio * crit_to_dodge[statClass - 1]);
 }
 
 float Player::GetSpellCritFromIntellect()

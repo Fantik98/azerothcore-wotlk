@@ -136,14 +136,31 @@ enum Classes
     CLASS_DRUID         = 11 // TITLE Druid
 };
 
+// WoW+Allods: the Allods classes, own ChrClasses IDs after the WoW ones (mod-allods data/classes.json).
+// ALLODS_CLASS_STATS: per Allods class, the WoW class whose hardcoded stat coefficients it uses (its "copy").
+// tools/build.py stops when these differ from data/classes.json.
+#define CLASS_ALLODS_FIRST 12
+#define CLASS_ALLODS_LAST  19
+constexpr uint8 ALLODS_CLASS_STATS[CLASS_ALLODS_LAST - CLASS_ALLODS_FIRST + 1] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+
+// a class for the tables of WoW class coefficients: an Allods class -> its WoW class
+constexpr uint8 StatClass(uint8 playerClass)
+{
+    return (playerClass >= CLASS_ALLODS_FIRST && playerClass <= CLASS_ALLODS_LAST)
+        ? ALLODS_CLASS_STATS[playerClass - CLASS_ALLODS_FIRST] : playerClass;
+}
+
 // max+1 for player class
-#define MAX_CLASSES       12
+#define MAX_CLASSES       (CLASS_ALLODS_LAST + 1)
+
+#define CLASSMASK_ALLODS \
+    (((1 << CLASS_ALLODS_LAST) - 1) & ~((1 << (CLASS_ALLODS_FIRST - 1)) - 1))
 
 #define CLASSMASK_ALL_PLAYABLE \
     ((1<<(CLASS_WARRIOR-1))|(1<<(CLASS_PALADIN-1))|(1<<(CLASS_HUNTER-1))| \
     (1<<(CLASS_ROGUE-1))  |(1<<(CLASS_PRIEST-1)) |(1<<(CLASS_SHAMAN-1))| \
     (1<<(CLASS_MAGE-1))   |(1<<(CLASS_WARLOCK-1))|(1<<(CLASS_DRUID-1)) | \
-    (1<<(CLASS_DEATH_KNIGHT-1)))
+    (1<<(CLASS_DEATH_KNIGHT-1)) | CLASSMASK_ALLODS)
 
 // valid classes for creature_template.unit_class
 #define CLASSMASK_ALL_CREATURES ((1<<(CLASS_WARRIOR-1)) | (1<<(CLASS_PALADIN-1)) | (1<<(CLASS_ROGUE-1)) | (1<<(CLASS_MAGE-1)))
