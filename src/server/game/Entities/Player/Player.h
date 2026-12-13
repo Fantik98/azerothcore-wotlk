@@ -1722,7 +1722,21 @@ public:
     // WoW+Allods: an Allods-subclass character gets Allods copies instead of WoW spells (table acore_world.allods_spell_swap)
     void SetAllodsSubclass(bool allods) { m_allodsSubclass = allods; }
     [[nodiscard]] bool IsAllodsSubclass() const { return m_allodsSubclass; }
+    // WoW+Allods: hidden weapon, defense and class skills, always at the maximum for the level (Allods version or classes 12-20)
+    [[nodiscard]] bool HasAllodsSkills() const { return m_allodsSubclass || (getClass() >= CLASS_ALLODS_FIRST && getClass() <= CLASS_ALLODS_LAST); }
     static void LoadAllodsSpellSwaps(); // once at server startup (mod-allods)
+    // WoW+Allods: what an Allods class may wear and in which hand (rules in mod-allods, set there at startup).
+    // Called by CanEquipItem once the slot is known; may move an automatic equip (requested slot NULL_SLOT) to another hand.
+    using AllodsEquipCheck = InventoryResult (*)(Player const* player, Item const* item, uint8 requestedSlot, uint8& eslot, bool swap, bool notLoading);
+    static AllodsEquipCheck s_allodsEquipCheck;
+    // Called by SwapItem (src and dst known): e.g. a weapon taken off that takes its pair partner along needs bag space for it.
+    using AllodsSwapCheck = InventoryResult (*)(Player const* player, uint16 src, uint16 dst);
+    static AllodsSwapCheck s_allodsSwapCheck;
+    // Replaces AutoUnequipOffhandIfNeed for the Allods classes: the hand items whose pair is broken go to the bags.
+    // destroyed = a hand item was just destroyed: one that has no place in the bags is destroyed too.
+    using AllodsHandsUpdate = void (*)(Player* player, bool destroyed);
+    static AllodsHandsUpdate s_allodsHandsUpdate;
+    [[nodiscard]] bool IsAllodsClass() const { return getClass() >= CLASS_ALLODS_FIRST && getClass() <= CLASS_ALLODS_LAST; }
     [[nodiscard]] uint32 GetAllodsSpell(uint32 spellId) const;
     // WoW+Allods: Allods characters learn class spells only at rank 1 (talent ranks are not affected)
     [[nodiscard]] bool IsAllodsForbiddenRank(uint32 spellId) const;

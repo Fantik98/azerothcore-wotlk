@@ -1946,6 +1946,14 @@ InventoryResult Player::CanEquipItem(uint8 slot, uint16& dest, Item* pItem, bool
             if (!CanUseAttackType(GetAttackBySlot(eslot)))
                 return EQUIP_ERR_NOT_WHILE_DISARMED;
 
+            // WoW+Allods: weapon, hand and armor rules of the Allods classes (mod-allods)
+            if (s_allodsEquipCheck)
+            {
+                res = s_allodsEquipCheck(this, pItem, slot, eslot, swap, not_loading);
+                if (res != EQUIP_ERR_OK)
+                    return res;
+            }
+
             res = CanUseItem(pItem, not_loading);
             if (res != EQUIP_ERR_OK)
                 return res;
@@ -2018,15 +2026,18 @@ InventoryResult Player::CanEquipItem(uint8 slot, uint16& dest, Item* pItem, bool
                         return EQUIP_ERR_CANT_DUAL_WIELD;
                 }
 
+                // WoW+Allods: an off-hand item put on takes a two-hander off (mod-allods, AutoUnequipOffhandIfNeed)
+                bool const allodsHands = s_allodsHandsUpdate && IsAllodsClass();
+
                 // Do not allow offhand with main hand polearm, staff or fishing pole
-                if (Item* mhWeapon = GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+                if (Item* mhWeapon = allodsHands ? nullptr : GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
                     if (ItemTemplate const* mhWeaponProto = mhWeapon->GetTemplate())
                         if (mhWeaponProto->SubClass == ITEM_SUBCLASS_WEAPON_POLEARM ||
                             mhWeaponProto->SubClass == ITEM_SUBCLASS_WEAPON_STAFF ||
                             mhWeaponProto->SubClass == ITEM_SUBCLASS_WEAPON_FISHING_POLE)
                             return EQUIP_ERR_CANT_EQUIP_WITH_TWOHANDED;
 
-                if (IsTwoHandUsed())
+                if (!allodsHands && IsTwoHandUsed())
                     return EQUIP_ERR_CANT_EQUIP_WITH_TWOHANDED;
             }
 
@@ -3682,6 +3693,17 @@ void Player::SwapItem(uint16 src, uint16 dst)
             return;
         }
         isUnequipingItem = true;
+    }
+
+    // WoW+Allods: hand rules of the Allods classes (mod-allods)
+    if (s_allodsSwapCheck)
+    {
+        InventoryResult msg = s_allodsSwapCheck(this, src, dst);
+        if (msg != EQUIP_ERR_OK)
+        {
+            SendEquipError(msg, pSrcItem, pDstItem);
+            return;
+        }
     }
 
     // anti-wpe

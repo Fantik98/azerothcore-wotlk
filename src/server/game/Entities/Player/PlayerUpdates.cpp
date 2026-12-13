@@ -1123,7 +1123,7 @@ void Player::UpdateSkillsForLevel()
 
     bool alwaysMaxSkill =
         sWorld->getBoolConfig(CONFIG_ALWAYS_MAX_SKILL_FOR_LEVEL) ||
-        IsAllodsSubclass(); // WoW+Allods: weapon, defense and class skills are always at the maximum
+        HasAllodsSkills(); // WoW+Allods: weapon, defense and class skills are always at the maximum
 
     for (SkillStatusMap::iterator itr = mSkillStatus.begin();
          itr != mSkillStatus.end(); ++itr)

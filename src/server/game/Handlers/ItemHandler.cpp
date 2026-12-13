@@ -318,6 +318,12 @@ void WorldSession::HandleDestroyItemOpcode(WorldPackets::Item::DestroyItem& pack
     {
         _player->DestroyItem(packet.Bag, packet.Slot, true);
     }
+
+    // WoW+Allods: the other hand item of a broken pair goes to the bags, or is destroyed too when they are full
+    // (the client warns about it before; mod-allods)
+    if (packet.Bag == INVENTORY_SLOT_BAG_0 && (packet.Slot == EQUIPMENT_SLOT_MAINHAND || packet.Slot == EQUIPMENT_SLOT_OFFHAND)
+        && Player::s_allodsHandsUpdate && _player->IsAllodsClass())
+        Player::s_allodsHandsUpdate(_player, true);
     _player->SendQuestGiverStatusMultiple();
 }
 

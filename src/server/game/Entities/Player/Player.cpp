@@ -159,6 +159,10 @@ static uint32 copseReclaimDelay[MAX_DEATH_COUNT] = { 30, 60, 120 };
 #ifdef _MSC_VER
 #pragma warning(disable:4355)
 #endif
+Player::AllodsEquipCheck Player::s_allodsEquipCheck = nullptr;
+Player::AllodsSwapCheck Player::s_allodsSwapCheck = nullptr;
+Player::AllodsHandsUpdate Player::s_allodsHandsUpdate = nullptr;
+
 Player::Player(WorldSession* session): Unit(), m_mover(this), _cinematicMgr(*this)
 {
 #ifdef _MSC_VER
@@ -12068,7 +12072,7 @@ void Player::LearnDefaultSkill(uint32 skillId, uint16 rank)
             {
                 skillValue = maxValue;
             }
-            else if ((rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || IsAllodsSubclass()) // WoW+Allods: always at the maximum
+            else if ((rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || HasAllodsSkills()) // WoW+Allods: always at the maximum
             {
                 skillValue = maxValue;
             }
@@ -12661,6 +12665,13 @@ void Player::AddItemDurations(Item* item)
 
 void Player::AutoUnequipOffhandIfNeed(bool force /*= false*/)
 {
+    // WoW+Allods: the hand rules of the Allods classes decide what leaves the hands (mod-allods)
+    if (s_allodsHandsUpdate && IsAllodsClass())
+    {
+        s_allodsHandsUpdate(this, false);
+        return;
+    }
+
     Item* offItem = GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
     if (!offItem)
     {
