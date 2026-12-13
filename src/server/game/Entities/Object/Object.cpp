@@ -3640,7 +3640,7 @@ SpellMissInfo WorldObject::MagicSpellHitResult(Unit* victim, SpellInfo const* sp
     // Full resist (mechanic/debuff resistance, binary spells vs resistance) and deflect still work below,
     // partial resists still apply in the damage calculation.
     if (Player* allodsOwner = GetSpellModOwner())
-        if (allodsOwner->IsAllodsSubclass())
+        if (allodsOwner->HasAllodsAttack())
             tmp = 0;
 
     int32 rand = irand(1, 10000); // Needs to be  1 to 10000 to avoid the 1/10000 chance to miss on 100% hit rating

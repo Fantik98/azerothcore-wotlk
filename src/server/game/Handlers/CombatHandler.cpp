@@ -64,7 +64,7 @@ void WorldSession::HandleAttackSwingOpcode(WorldPacket& recvData)
     }
 
     // WoW+Allods: this request does not start the attack state, a hit does (the client casts «Атака» on a right click)
-    if (_player->IsAllodsSubclass())
+    if (_player->HasAllodsAttack())
     {
         AllodsUpdateAttackState(_player);
         if (_player->GetVictim() != pEnemy && !_player->AttackStop())

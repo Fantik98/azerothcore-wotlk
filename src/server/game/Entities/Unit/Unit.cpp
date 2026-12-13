@@ -2830,7 +2830,7 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType /*= BASE_A
     // WoW+Allods: Allods-subclass characters have no auto-attack (white hits) at all.
     // An extra attack (Windfury Weapon, Sword Specialization, Hand of Justice...) is an extra «Атака» instead:
     // triggered, so it ignores and does not start the «Атака» cooldown, but it still procs like a white hit.
-    if (IsPlayer() && ToPlayer()->IsAllodsSubclass())
+    if (IsPlayer() && ToPlayer()->HasAllodsAttack())
     {
         if (extra && attType == BASE_ATTACK && victim->IsAlive())
             if (uint32 allodsAttack = ToPlayer()->GetAllodsAttackSpell(BASE_ATTACK))
@@ -3369,28 +3369,46 @@ void Unit::SendMeleeAttackStop(Unit const* victim) const
         LOG_DEBUG("entities.unit", "{} {} stopped attacking", (IsPlayer() ? "Player" : "Creature"), GetGUID().ToString());
 }
 
-// ===== WoW+Allods: hit rules for Allods-subclass attackers =====
+// ===== WoW+Allods: hit rules for Allods attackers (Allods subclass, classes 12-20) =====
 // Minimum dodge chance against Allods physical abilities: dodge never drops to 0 because of stats (expertise cap etc.)
 static constexpr float ALLODS_MIN_DODGE_PCT = 1.0f;
+// Classes 12-20 (user, 2026-12-14): minimum dodge of every target against their «Атака» / «Дальняя атака»
+static constexpr float ALLODS_CLASS_ATTACK_MIN_DODGE_PCT = 5.0f;
+// Classes 12-20 (user, 2026-12-14): the parry / block of the target is multiplied by these (0 for now, the rules stay)
+static constexpr float ALLODS_CLASS_PARRY_FACTOR = 0.0f;
+static constexpr float ALLODS_CLASS_BLOCK_FACTOR = 0.0f;
+
+static Player* AllodsAttackerOwner(Unit const* unit)
+{
+    Player* owner = unit->GetSpellModOwner(); // the player itself or the owner of a pet/totem
+    return owner && owner->HasAllodsAttack() ? owner : nullptr;
+}
 
 static bool IsAllodsAttacker(Unit const* unit)
 {
-    Player* owner = unit->GetSpellModOwner(); // the player itself or the owner of a pet/totem
-    return owner && owner->IsAllodsSubclass();
+    return AllodsAttackerOwner(unit) != nullptr;
+}
+
+static bool IsAllodsClassAttacker(Unit const* unit)
+{
+    Player* owner = AllodsAttackerOwner(unit);
+    return owner && owner->IsAllodsClass();
 }
 
 // Parry only from abilities/talents of the target (auras that add parry %), no base parry
-static float AllodsAbilityParryPct(Unit const* victim)
+static float AllodsAbilityParryPct(Unit const* attacker, Unit const* victim)
 {
-    return float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_PARRY_PERCENT));
+    float pct = float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_PARRY_PERCENT));
+    return IsAllodsClassAttacker(attacker) ? pct * ALLODS_CLASS_PARRY_FACTOR : pct;
 }
 
 // Block only from abilities/talents of the target (auras that add block %), and only with a shield (no base block)
-static float AllodsAbilityBlockPct(Unit const* victim)
+static float AllodsAbilityBlockPct(Unit const* attacker, Unit const* victim)
 {
     if (victim->GetUnitBlockChance() <= 0.0f) // no usable shield
         return 0.0f;
-    return float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_BLOCK_PERCENT));
+    float pct = float(victim->GetTotalAuraModifier(SPELL_AURA_MOD_BLOCK_PERCENT));
+    return IsAllodsClassAttacker(attacker) ? pct * ALLODS_CLASS_BLOCK_FACTOR : pct;
 }
 
 bool Unit::isSpellBlocked(Unit* victim, SpellInfo const* spellProto, WeaponAttackType attackType)
@@ -3406,7 +3424,7 @@ bool Unit::isSpellBlocked(Unit* victim, SpellInfo const* spellProto, WeaponAttac
             return false;
         if (victim->IsNonMeleeSpellCast(false, false, true) || victim->HasUnitState(UNIT_STATE_CONTROLLED))
             return false;
-        float allodsBlock = AllodsAbilityBlockPct(victim);
+        float allodsBlock = AllodsAbilityBlockPct(this, victim);
         return allodsBlock > 0.0f && roll_chance_f(allodsBlock);
     }
 
@@ -3465,9 +3483,10 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
     if (spellInfo->HasAttribute(SPELL_ATTR3_ALWAYS_HIT))
         return SPELL_MISS_NONE;
 
-    // WoW+Allods: physical abilities of Allods-subclass characters (and their pets/totems):
+    // WoW+Allods: physical abilities of Allods characters (subclass, classes 12-20) and their pets/totems:
     //  - never MISS;
-    //  - DODGE is always possible (at least ALLODS_MIN_DODGE_PCT), stats only make it bigger or smaller;
+    //  - DODGE is always possible (at least ALLODS_MIN_DODGE_PCT, «Атака» of classes 12-20: ALLODS_CLASS_ATTACK_MIN_DODGE_PCT),
+    //    stats only make it bigger or smaller;
     //  - parry / full block / deflect / resist only if the target has abilities or talents that give them.
     if (IsAllodsAttacker(this))
     {
@@ -3540,7 +3559,9 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
             dodgeChance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE) * 100;
             dodgeChance = int32(float(dodgeChance) * GetTotalAuraMultiplier(SPELL_AURA_MOD_ENEMY_DODGE));
             dodgeChance -= aExpertise;
-            dodgeChance = std::max(dodgeChance, int32(ALLODS_MIN_DODGE_PCT * 100.0f));
+            float minDodge = IsAllodsClassAttacker(this) && Player::IsAllodsAttackSpell(spellInfo->Id)
+                ? ALLODS_CLASS_ATTACK_MIN_DODGE_PCT : ALLODS_MIN_DODGE_PCT;
+            dodgeChance = std::max(dodgeChance, int32(minDodge * 100.0f));
             tmp += dodgeChance;
             if (roll < tmp)
                 return SPELL_MISS_DODGE;
@@ -3548,7 +3569,7 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
 
         if (canParry)
         {
-            int32 parryChance = int32(AllodsAbilityParryPct(victim) * 100.0f);
+            int32 parryChance = int32(AllodsAbilityParryPct(this, victim) * 100.0f);
             if (parryChance > 0)
             {
                 parryChance = std::max(parryChance - aExpertise, 0);
@@ -3560,7 +3581,7 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
 
         if (canBlock)
         {
-            tmp += int32(AllodsAbilityBlockPct(victim) * 100.0f);
+            tmp += int32(AllodsAbilityBlockPct(this, victim) * 100.0f);
             if (roll < tmp)
                 return SPELL_MISS_BLOCK;
         }

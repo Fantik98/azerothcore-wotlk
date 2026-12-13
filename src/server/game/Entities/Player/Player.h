@@ -1737,9 +1737,13 @@ public:
     using AllodsHandsUpdate = void (*)(Player* player, bool destroyed);
     static AllodsHandsUpdate s_allodsHandsUpdate;
     [[nodiscard]] bool IsAllodsClass() const { return getClass() >= CLASS_ALLODS_FIRST && getClass() <= CLASS_ALLODS_LAST; }
+    // WoW+Allods: no auto-attack (white hits), «Атака» ability instead (Allods version or classes 12-20)
+    [[nodiscard]] bool HasAllodsAttack() const { return m_allodsSubclass || IsAllodsClass(); }
     [[nodiscard]] uint32 GetAllodsSpell(uint32 spellId) const;
     // WoW+Allods: Allods characters learn class spells only at rank 1 (talent ranks are not affected)
     [[nodiscard]] bool IsAllodsForbiddenRank(uint32 spellId) const;
+    // WoW+Allods: classes 12-20 have no WoW class, racial or visible general abilities
+    [[nodiscard]] bool IsAllodsClassForbiddenSpell(uint32 spellId) const;
     bool m_allodsSubclass = false;
     // WoW+Allods: «Атака» spells - one melee + one ranged variant, icon chosen by the weapon in hand
     void AllodsUpdateAttackSpells();

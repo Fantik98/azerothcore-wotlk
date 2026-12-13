@@ -3204,13 +3204,44 @@ bool Player::IsAllodsForbiddenRank(uint32 spellId) const
     return false;
 }
 
+// WoW+Allods: classes 12-20 have no WoW class, racial or visible general abilities (user, 2026-12-14: only «Атака» and
+// «Дальняя атака» for now). Technical spells stay: hidden ones and passive weapon / armor / language / defense spells
+// (weapon and armor proficiencies, languages, Dodge, Block). Professions, riding, mounts, item and quest spells are not affected.
+static constexpr std::array<uint32, 10> ALLODS_RACIAL_SKILL_LINES = { 101, 124, 125, 126, 220, 733, 753, 754, 756, 760 };
+
+bool Player::IsAllodsClassForbiddenSpell(uint32 spellId) const
+{
+    if (!IsAllodsClass() || IsAllodsAttackSpell(spellId))
+        return false;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
+    if (!spellInfo)
+        return false;
+
+    bool const technical = spellInfo->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY) || spellInfo->IsPassive();
+    SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+    for (SkillLineAbilityMap::const_iterator itr = bounds.first; itr != bounds.second; ++itr)
+    {
+        SkillLineEntry const* skillLine = sSkillLineStore.LookupEntry(itr->second->SkillLine);
+        if (!skillLine)
+            continue;
+        if (skillLine->categoryId == SKILL_CATEGORY_CLASS
+            || std::find(ALLODS_RACIAL_SKILL_LINES.begin(), ALLODS_RACIAL_SKILL_LINES.end(), skillLine->id) != ALLODS_RACIAL_SKILL_LINES.end())
+            return true;
+        if (!technical && (skillLine->categoryId == SKILL_CATEGORY_WEAPON || skillLine->categoryId == SKILL_CATEGORY_ARMOR
+            || skillLine->categoryId == SKILL_CATEGORY_LANGUAGES || skillLine->categoryId == SKILL_CATEGORY_GENERIC))
+            return true; // Throw, Summon Friend...
+    }
+    return false;
+}
+
 // WoW auto-attack spells that Allods characters must not have: Auto Attack, Auto Shot, Shoot (wand)
 static constexpr std::array<uint32, 3> ALLODS_NO_AUTO_ATTACK = { 6603, 75, 5019 };
 
 void AllodsUpdateAttackState(Unit* unit, Unit* hitUnit /*= nullptr*/)
 {
     Player* player = unit ? unit->ToPlayer() : nullptr;
-    if (!player || !player->IsAllodsSubclass() || !player->IsInWorld())
+    if (!player || !player->HasAllodsAttack() || !player->IsInWorld())
         return;
 
     AllodsFighting* fighting = player->CustomData.GetDefault<AllodsFighting>(ALLODS_FIGHTING_KEY);
@@ -3244,7 +3275,7 @@ bool Player::IsAllodsAttackSpell(uint32 spellId)
 
 uint32 Player::GetAllodsAttackSpell(WeaponAttackType attType) const
 {
-    if (!m_allodsSubclass)
+    if (!HasAllodsAttack())
         return 0;
 
     if (attType == RANGED_ATTACK)
@@ -3302,7 +3333,7 @@ static void AllodsSetAttackVariant(Player* player, std::array<uint32, N> const& 
 
 void Player::AllodsUpdateAttackSpells()
 {
-    if (!m_allodsSubclass)
+    if (!HasAllodsAttack())
         return;
 
     uint32 melee = ALLODS_ATTACK_FIST;
@@ -3335,8 +3366,8 @@ void Player::AllodsUpdateAttackSpells()
         if (HasSpell(id))
             removeSpell(id, SPEC_MASK_ALL, false, true);
 
-    // «Дальняя атака» only for archers and warriors (Allods subclasses of Hunter and Warrior)
-    if (getClass() != CLASS_HUNTER && getClass() != CLASS_WARRIOR)
+    // «Дальняя атака» only for archers and warriors (Allods subclasses of Hunter and Warrior, classes Лучник and Воин)
+    if (StatClass(getClass()) != CLASS_HUNTER && StatClass(getClass()) != CLASS_WARRIOR)
     {
         for (uint32 id : ALLODS_RANGED_ATTACKS)
             if (HasSpell(id))
@@ -3362,7 +3393,7 @@ void Player::AllodsUpdateAttackSpells()
 // Called when a weapon is (un)equipped; runs on the next update, when the item is really in / out of its slot
 void Player::AllodsScheduleAttackUpdate()
 {
-    if (!m_allodsSubclass || !IsInWorld() || m_allodsAttackUpdatePending)
+    if (!HasAllodsAttack() || !IsInWorld() || m_allodsAttackUpdatePending)
         return;
 
     m_allodsAttackUpdatePending = true;
@@ -3468,7 +3499,10 @@ bool Player::_addSpell(uint32 spellId, uint8 addSpecMask, bool temporary, bool l
     spellId = GetAllodsSpell(spellId); // WoW+Allods
 
     // WoW+Allods: no auto-attack spells for Allods characters (also not learned again from trainers/levels)
-    if (m_allodsSubclass && std::find(ALLODS_NO_AUTO_ATTACK.begin(), ALLODS_NO_AUTO_ATTACK.end(), spellId) != ALLODS_NO_AUTO_ATTACK.end())
+    if (HasAllodsAttack() && std::find(ALLODS_NO_AUTO_ATTACK.begin(), ALLODS_NO_AUTO_ATTACK.end(), spellId) != ALLODS_NO_AUTO_ATTACK.end())
+        return false;
+    // WoW+Allods: classes 12-20 learn no WoW class / racial abilities (see IsAllodsClassForbiddenSpell)
+    if (IsAllodsClassForbiddenSpell(spellId))
         return false;
 
     // pussywizard: this can be called to OVERWRITE currently existing spell params! usually to set active = false for lower ranks of a spell

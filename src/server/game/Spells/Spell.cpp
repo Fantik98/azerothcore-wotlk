@@ -5654,7 +5654,7 @@ void Spell::TakeAmmo()
         return;
 
     if (m_attackType == RANGED_ATTACK && unitCaster->IsPlayer() && !m_spellInfo->HasAttribute(SPELL_ATTR6_DO_NOT_CONSUME_RESOURCES)
-        && !unitCaster->ToPlayer()->IsAllodsSubclass()) // WoW+Allods: no ammo
+        && !unitCaster->ToPlayer()->HasAllodsAttack()) // WoW+Allods: no ammo
     {
         Item* pItem = unitCaster->ToPlayer()->GetWeaponForAttack(RANGED_ATTACK);
 
@@ -5963,7 +5963,7 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* param1, uint32* param2)
 
     // WoW+Allods: no auto-attack mechanics for Allods-subclass characters: Auto Shot, wand Shoot and "on next swing" strikes
     // (Heroic Strike, Cleave, Maul, Raptor Strike...: nothing would ever deliver them; «Атака» is an ability of its own)
-    if (unitCaster && unitCaster->IsPlayer() && unitCaster->ToPlayer()->IsAllodsSubclass()
+    if (unitCaster && unitCaster->IsPlayer() && unitCaster->ToPlayer()->HasAllodsAttack()
         && (m_spellInfo->IsAutoRepeatRangedSpell() || IsNextMeleeSwingSpell()))
         return SPELL_FAILED_DONT_REPORT;
 
@@ -8131,8 +8131,8 @@ SpellCastResult Spell::CheckItems(uint32* param1, uint32* param2)
                     if (!pItem || pItem->IsBroken())
                         return SPELL_FAILED_EQUIPPED_ITEM;
 
-                    // WoW+Allods: Allods-subclass characters don't use ammo
-                    if (unitCaster->ToPlayer()->IsAllodsSubclass())
+                    // WoW+Allods: Allods characters (subclass, classes 12-20) don't use ammo
+                    if (unitCaster->ToPlayer()->HasAllodsAttack())
                         break;
 
                     switch (pItem->GetTemplate()->SubClass)
