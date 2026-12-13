@@ -141,7 +141,7 @@ enum Classes
 // tools/build.py stops when these differ from data/classes.json.
 #define CLASS_ALLODS_FIRST 12
 #define CLASS_ALLODS_LAST  20
-constexpr uint8 ALLODS_CLASS_STATS[CLASS_ALLODS_LAST - CLASS_ALLODS_FIRST + 1] = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+constexpr uint8 ALLODS_CLASS_STATS[CLASS_ALLODS_LAST - CLASS_ALLODS_FIRST + 1] = { 1, 2, 3, 4, 5, 4, 7, 8, 9 };
 
 // a class for the tables of WoW class coefficients: an Allods class -> its WoW class
 constexpr uint8 StatClass(uint8 playerClass)
