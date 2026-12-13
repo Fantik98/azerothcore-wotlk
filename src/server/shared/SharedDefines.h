@@ -140,8 +140,8 @@ enum Classes
 // ALLODS_CLASS_STATS: per Allods class, the WoW class whose hardcoded stat coefficients it uses (its "copy").
 // tools/build.py stops when these differ from data/classes.json.
 #define CLASS_ALLODS_FIRST 12
-#define CLASS_ALLODS_LAST  19
-constexpr uint8 ALLODS_CLASS_STATS[CLASS_ALLODS_LAST - CLASS_ALLODS_FIRST + 1] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+#define CLASS_ALLODS_LAST  20
+constexpr uint8 ALLODS_CLASS_STATS[CLASS_ALLODS_LAST - CLASS_ALLODS_FIRST + 1] = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 
 // a class for the tables of WoW class coefficients: an Allods class -> its WoW class
 constexpr uint8 StatClass(uint8 playerClass)
