@@ -1736,10 +1736,6 @@ public:
     // destroyed = a hand item was just destroyed: one that has no place in the bags is destroyed too.
     using AllodsHandsUpdate = void (*)(Player* player, bool destroyed);
     static AllodsHandsUpdate s_allodsHandsUpdate;
-    // Character list: may change what an equipment slot shows (displayId / inventoryType: the item's, 0 = empty slot);
-    // true = changed. mod-allods: the Лучник quiver with his ranged weapon under it, shown in the first bag slot.
-    using AllodsEnumDisplay = bool (*)(uint8 playerClass, uint8 slot, uint32 rangedDisplayId, uint32& displayId, uint8& inventoryType);
-    static AllodsEnumDisplay s_allodsEnumDisplay;
     [[nodiscard]] bool IsAllodsClass() const { return getClass() >= CLASS_ALLODS_FIRST && getClass() <= CLASS_ALLODS_LAST; }
     // WoW+Allods: no auto-attack (white hits), «Атака» ability instead (Allods version or classes 12-20)
     [[nodiscard]] bool HasAllodsAttack() const { return m_allodsSubclass || IsAllodsClass(); }
