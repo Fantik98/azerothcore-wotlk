@@ -162,6 +162,7 @@ static uint32 copseReclaimDelay[MAX_DEATH_COUNT] = { 30, 60, 120 };
 Player::AllodsEquipCheck Player::s_allodsEquipCheck = nullptr;
 Player::AllodsSwapCheck Player::s_allodsSwapCheck = nullptr;
 Player::AllodsHandsUpdate Player::s_allodsHandsUpdate = nullptr;
+Player::AllodsEnumDisplay Player::s_allodsEnumDisplay = nullptr;
 
 Player::Player(WorldSession* session): Unit(), m_mover(this), _cinematicMgr(*this)
 {
@@ -1292,6 +1293,14 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
     *data << uint32(petFamily);
 
     std::vector<std::string_view> equipment = Acore::Tokenize(fields[22].Get<std::string_view>(), ' ', false);
+
+    // WoW+Allods: the display of the ranged weapon (the Лучник quiver shows it under the quiver)
+    uint32 allodsRangedDisplay = 0;
+    if (s_allodsEnumDisplay && EQUIPMENT_SLOT_RANGED * 2u < equipment.size())
+        if (Optional<uint32> rangedId = Acore::StringTo<uint32>(equipment[EQUIPMENT_SLOT_RANGED * 2]))
+            if (ItemTemplate const* rangedProto = sObjectMgr->GetItemTemplate(*rangedId))
+                allodsRangedDisplay = rangedProto->DisplayInfoID;
+
     for (uint8 slot = 0; slot < INVENTORY_SLOT_BAG_END; ++slot)
     {
         uint32 const visualBase = slot * 2;
@@ -1314,6 +1323,17 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
             {
                 LOG_WARN("entities.player.loading", "Player {} has invalid equipment '{}' in `equipmentcache` at index {}. Skipped.",
                     guid.ToString(), (visualBase < equipment.size()) ? equipment[visualBase] : "<none>", visualBase);
+            }
+
+            // WoW+Allods: an empty slot may still show something (the Лучник quiver in the first bag slot)
+            uint32 shownDisplay = 0;
+            uint8 shownType = 0;
+            if (s_allodsEnumDisplay && s_allodsEnumDisplay(plrClass, slot, allodsRangedDisplay, shownDisplay, shownType))
+            {
+                *data << uint32(shownDisplay);
+                *data << uint8(shownType);
+                *data << uint32(0);
+                continue;
             }
 
             *data << uint32(0);
@@ -1355,8 +1375,13 @@ bool Player::BuildEnumData(PreparedQueryResult result, WorldPacket* data)
             }
         }
 
-        *data << uint32(proto->DisplayInfoID);
-        *data << uint8(proto->InventoryType);
+        uint32 displayId = proto->DisplayInfoID;
+        uint8 inventoryType = proto->InventoryType;
+        if (s_allodsEnumDisplay) // WoW+Allods: e.g. the Лучник quiver with his bow in the first bag slot
+            s_allodsEnumDisplay(plrClass, slot, allodsRangedDisplay, displayId, inventoryType);
+
+        *data << uint32(displayId);
+        *data << uint8(inventoryType);
         *data << uint32(enchant ? enchant->aura_id : 0);
     }
 
