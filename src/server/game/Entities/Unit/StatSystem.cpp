@@ -27,6 +27,8 @@
 #include "Unit.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <vector>
 
 inline bool _ModifyUInt32(bool apply, uint32& baseValue, int32& amount)
 {
@@ -270,14 +272,70 @@ void Player::UpdateResistances(uint32 school)
         UpdateArmor();
 }
 
+// WoW+Allods (user 2026-12-17): armor per point of Agility of classes 12-20 (half of the plate/mail gap at item level 50-220)
+static constexpr float ALLODS_ARMOR_PER_AGILITY = 8.0f;
+
+float Player::AllodsPlateArmor(uint32 itemLevel, uint32 quality, uint32 inventoryType)
+{
+    // median armor of the plate items of the database by (quality, slot, item level), built once
+    using SlotKey = std::pair<uint32, uint32>;                       // quality, inventory type
+    static std::map<SlotKey, std::map<uint32, float>> const table = []()
+    {
+        std::map<SlotKey, std::map<uint32, std::vector<uint32>>> armors;
+        for (auto const& [entry, proto] : *sObjectMgr->GetItemTemplateStore())
+        {
+            if (proto.Class != ITEM_CLASS_ARMOR || proto.SubClass != ITEM_SUBCLASS_ARMOR_PLATE || !proto.Armor || proto.ScalingStatDistribution)
+                continue;
+            uint32 inv = proto.InventoryType == INVTYPE_ROBE ? uint32(INVTYPE_CHEST) : proto.InventoryType;
+            armors[{ proto.Quality, inv }][proto.ItemLevel].push_back(proto.Armor);
+        }
+        std::map<SlotKey, std::map<uint32, float>> result;
+        for (auto& [key, byLevel] : armors)
+            for (auto& [level, list] : byLevel)
+            {
+                std::sort(list.begin(), list.end());
+                result[key][level] = float(list[list.size() / 2]);
+            }
+        return result;
+    }();
+
+    if (inventoryType == INVTYPE_ROBE)
+        inventoryType = INVTYPE_CHEST;
+    auto slot = table.find({ quality, inventoryType });
+    if (slot == table.end() || slot->second.empty() || !itemLevel)
+        return 0.0f;
+    std::map<uint32, float> const& byLevel = slot->second;
+    auto upper = byLevel.lower_bound(itemLevel);
+    if (upper != byLevel.end() && upper->first == itemLevel)
+        return upper->second;
+    if (upper == byLevel.begin())                                     // below the lowest known item level: scale down
+        return upper->second * float(itemLevel) / float(upper->first);
+    auto lower = std::prev(upper);
+    if (upper == byLevel.end())                                       // above the highest: scale up
+        return lower->second * float(itemLevel) / float(lower->first);
+    float t = float(itemLevel - lower->first) / float(upper->first - lower->first);
+    return lower->second + (upper->second - lower->second) * t;       // between two known item levels
+}
+
+void Player::AllodsApplyAgilityArmorCap(ItemTemplate const* proto, uint32 armor, bool apply)
+{
+    if (!IsAllodsClass() || proto->Class != ITEM_CLASS_ARMOR
+        || (proto->SubClass != ITEM_SUBCLASS_ARMOR_LEATHER && proto->SubClass != ITEM_SUBCLASS_ARMOR_MAIL))
+        return;
+    float cap = std::max(AllodsPlateArmor(proto->ItemLevel, proto->Quality, proto->InventoryType) - float(armor), 0.0f) / 2.0f;
+    m_allodsAgilityArmorCap = std::max(m_allodsAgilityArmorCap + (apply ? cap : -cap), 0.0f);
+}
+
 void Player::UpdateArmor()
 {
     UnitMods unitMod = UNIT_MOD_ARMOR;
 
     float value = GetFlatModifierValue(unitMod, BASE_VALUE);   // base armor (from items)
     value *= GetPctModifierValue(unitMod, BASE_PCT);           // armor percent from items
-    if (!IsAllodsClass())                                       // WoW+Allods: Agility of classes 12-20 is the Allods Ловкость only
+    if (!IsAllodsClass())
         value += GetStat(STAT_AGILITY) * 2.0f;                         // armor bonus from stats
+    else                                                        // WoW+Allods (user 2026-12-17): armor from Ловкость, capped
+        value += std::min(std::max(GetStat(STAT_AGILITY), 0.0f) * ALLODS_ARMOR_PER_AGILITY, m_allodsAgilityArmorCap);
     value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
 
     //add dynamic flat mods
@@ -1427,17 +1485,23 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 // Formulas of the Allods 4.0 server (gameMechanics.jar: StatBaseFormulas, formulas.b, world.p), user decisions 2026-12-17:
 //  - Сила: the weapon damage x Strength / base Strength of the character (Allods: damage proportional to Strength);
 //    attack power from items and auras adds on top, Strength itself gives none;
-//  - Ловкость = Agility + hit rating / 2, against the Проворство of the target (WoW base Agility of its level);
-//  - Удача = Allods level budget raised by the crit rating, against the Инстинкт of the target (budget of its level,
-//    a player: raised by expertise); crit x2 and glancing hit x0.5 like in Allods;
-//  - armor penetration rating works as in WoW (percent of armor ignored, from 0).
+//  - Ловкость = Agility, against the Проворство of the target (WoW base Agility of its level);
+//  - Удача = Allods level budget raised by the crit rating + hit rating / 2, against the Инстинкт of the target (budget
+//    of its level; a player: raised by Stamina from items and by resilience); crit x2 and glancing hit x0.5 like in Allods;
+//  - armor penetration rating + expertise rating / 2 works as WoW armor penetration (percent of armor ignored).
 // A point weighs less every level: the base values grow with the level.
 
-// WoW crit (expertise) percent that raises Удача (Инстинкт) by one budget: 500 crit rating at level 80 (10.9 %)
+// WoW crit (resilience) percent that raises Удача (Инстинкт) by one budget: 500 crit rating at level 80 (10.9 %)
 // gives Удача 1.35 x the budget of the target = ~37 % crit, user target at the level cap: 35-40 %
 static constexpr float ALLODS_LUCK_PCT_PER_BUDGET = 31.0f;
-// Ловкость points from one point of hit rating (user: 2 points of hit = 1 Ловкость)
-static constexpr float ALLODS_DEXTERITY_PER_HIT_RATING = 0.5f;
+// crit rating points from one point of hit rating (user: 2 points of hit = 1 crit)
+static constexpr float ALLODS_LUCK_PER_HIT_RATING = 0.5f;
+// armor penetration rating points from one point of expertise rating (user: 2 points of expertise = 1 armor penetration)
+static constexpr float ALLODS_ARPEN_PER_EXPERTISE_RATING = 0.5f;
+// Инстинкт: Stamina x base Stamina that adds one budget (Stamina 7 x base, level 80 in gear: +20 %)
+static constexpr float ALLODS_HARDINESS_STAMINA_PER_BUDGET = 30.0f;
+// Инстинкт: resilience counts half (full PvP gear, ~12 % less crit in WoW: +20 %)
+static constexpr float ALLODS_HARDINESS_RESILIENCE_FACTOR = 0.5f;
 // WoW dodge percent of a player that adds one base Agility to his Проворство
 static constexpr float ALLODS_DODGE_PCT_PER_BASE = 8.0f;
 
@@ -1481,23 +1545,34 @@ float Player::AllodsStrengthMultiplier() const
     return base > 0.0f ? std::max(GetStat(STAT_STRENGTH), 0.0f) / base : 1.0f;
 }
 
-float Player::AllodsDexterity(WeaponAttackType attType) const
+float Player::AllodsDexterity(WeaponAttackType /*attType*/) const
 {
-    CombatRating cr = attType == RANGED_ATTACK ? CR_HIT_RANGED : CR_HIT_MELEE;
-    float hitRating = float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + cr));
-    return std::max(GetStat(STAT_AGILITY), 0.0f) + hitRating * ALLODS_DEXTERITY_PER_HIT_RATING;
+    return std::max(GetStat(STAT_AGILITY), 0.0f);
 }
 
 float Player::AllodsLuck(WeaponAttackType attType) const
 {
-    CombatRating cr = attType == RANGED_ATTACK ? CR_CRIT_RANGED : CR_CRIT_MELEE;
-    return AllodsBudget(GetLevel()) * (1.0f + GetRatingBonusValue(cr) / ALLODS_LUCK_PCT_PER_BUDGET);
+    CombatRating crit = attType == RANGED_ATTACK ? CR_CRIT_RANGED : CR_CRIT_MELEE;
+    CombatRating hit = attType == RANGED_ATTACK ? CR_HIT_RANGED : CR_HIT_MELEE;
+    float rating = float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + crit))
+        + float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + hit)) * ALLODS_LUCK_PER_HIT_RATING;
+    return AllodsBudget(GetLevel()) * (1.0f + rating * GetRatingMultiplier(crit) / ALLODS_LUCK_PCT_PER_BUDGET);
 }
 
 float Player::AllodsHardiness() const
 {
-    // expertise rating -> expertise points -> percent (4 points = 1 %)
-    return AllodsBudget(GetLevel()) * (1.0f + GetRatingBonusValue(CR_EXPERTISE) / 4.0f / ALLODS_LUCK_PCT_PER_BUDGET);
+    // Stamina from items and auras (over the base Stamina of the character) + resilience
+    float base = std::max(GetCreateStat(STAT_STAMINA), 1.0f);
+    float stamina = std::max(GetStat(STAT_STAMINA) - base, 0.0f) / base / ALLODS_HARDINESS_STAMINA_PER_BUDGET;
+    float resilience = GetRatingBonusValue(CR_CRIT_TAKEN_MELEE) * ALLODS_HARDINESS_RESILIENCE_FACTOR / ALLODS_LUCK_PCT_PER_BUDGET;
+    return AllodsBudget(GetLevel()) * (1.0f + stamina + resilience);
+}
+
+float Player::AllodsArmorPenetrationPct() const
+{
+    float rating = float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + CR_ARMOR_PENETRATION))
+        + float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + CR_EXPERTISE)) * ALLODS_ARPEN_PER_EXPERTISE_RATING;
+    return rating * GetRatingMultiplier(CR_ARMOR_PENETRATION);
 }
 
 float Player::AllodsDodgePct(Unit const* victim, WeaponAttackType attType) const

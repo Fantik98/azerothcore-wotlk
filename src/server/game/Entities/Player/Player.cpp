@@ -7229,6 +7229,8 @@ void Player::_ApplyItemBonuses(ItemTemplate const* proto, uint8 slot, bool apply
 
     if (armor)
     {
+        if (!ssv)
+            AllodsApplyAgilityArmorCap(proto, armor, apply);
         UnitModifierFlatType modType = TOTAL_VALUE;
         if (proto->Class == ITEM_CLASS_ARMOR)
         {

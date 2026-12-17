@@ -1746,9 +1746,10 @@ public:
     [[nodiscard]] bool IsAllodsClassForbiddenSpell(uint32 spellId) const;
     // WoW+Allods: stats of classes 12-20 work like the Allods ones (formulas of the Allods server, StatSystem.cpp)
     [[nodiscard]] float AllodsStrengthMultiplier() const;                    // weapon damage x Strength / base Strength
-    [[nodiscard]] float AllodsDexterity(WeaponAttackType attType) const;     // Ловкость: Agility + hit rating / 2
-    [[nodiscard]] float AllodsLuck(WeaponAttackType attType) const;          // Удача: Allods level budget, crit rating raises it
-    [[nodiscard]] float AllodsHardiness() const;                             // Инстинкт: Allods level budget, expertise raises it
+    [[nodiscard]] float AllodsDexterity(WeaponAttackType attType) const;     // Ловкость: Agility
+    [[nodiscard]] float AllodsLuck(WeaponAttackType attType) const;          // Удача: Allods level budget, crit rating + hit rating / 2 raise it
+    [[nodiscard]] float AllodsHardiness() const;                             // Инстинкт: Allods level budget, Stamina from items and resilience raise it
+    [[nodiscard]] float AllodsArmorPenetrationPct() const;                   // armor penetration rating + expertise rating / 2, %
     [[nodiscard]] float AllodsDodgePct(Unit const* victim, WeaponAttackType attType) const; // chance of the target to dodge
     // crit chance and the chance of a glancing hit (half damage) when the hit is not a crit, both in %
     void AllodsCritAndGlance(Unit const* victim, WeaponAttackType attType, float& critPct, float& glancePct) const;
@@ -1757,6 +1758,11 @@ public:
     [[nodiscard]] static float AllodsTargetAgility(Unit const* victim);     // Проворство of a target
     [[nodiscard]] static float AllodsTargetHardiness(Unit const* victim);   // Инстинкт of a target
     bool m_allodsSubclass = false;
+    // WoW+Allods: armor from Ловкость (classes 12-20): ALLODS_ARMOR_PER_AGILITY per point, at most half of what the worn
+    // leather and mail items lack to plate items of the same item level, quality and slot
+    [[nodiscard]] static float AllodsPlateArmor(uint32 itemLevel, uint32 quality, uint32 inventoryType);
+    void AllodsApplyAgilityArmorCap(ItemTemplate const* proto, uint32 armor, bool apply);
+    float m_allodsAgilityArmorCap = 0.0f;
     // WoW+Allods: «Атака» spells - one melee + one ranged variant, icon chosen by the weapon in hand
     void AllodsUpdateAttackSpells();
     void AllodsScheduleAttackUpdate();

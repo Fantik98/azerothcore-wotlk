@@ -2340,7 +2340,11 @@ uint32 Unit::CalcArmorReducedDamage(Unit const* attacker, Unit const* victim, co
             // Cap armor penetration to this number
             maxArmorPen = std::min((armor + maxArmorPen) / 3, armor);
             // Figure out how much armor do we ignore
-            float armorPen = CalculatePct(maxArmorPen, bonusPct + attacker->ToPlayer()->GetRatingBonusValue(CR_ARMOR_PENETRATION));
+            // WoW+Allods (user 2026-12-17): classes 12-20 - expertise rating / 2 adds to the armor penetration rating
+            Player const* attackerPlayer = attacker->ToPlayer();
+            float ratingPct = attackerPlayer->IsAllodsClass() ? attackerPlayer->AllodsArmorPenetrationPct()
+                : attackerPlayer->GetRatingBonusValue(CR_ARMOR_PENETRATION);
+            float armorPen = CalculatePct(maxArmorPen, bonusPct + ratingPct);
             // Got the value, apply it
             armor -= std::min(armorPen, maxArmorPen);
         }
@@ -3929,11 +3933,9 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
         crit += allodsCrit;
     }
 
-    // reduce crit chance from Rating for players
-    if (attackType != RANGED_ATTACK)
-        Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_MELEE);
-    else
-        Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_RANGED);
+    // reduce crit chance from Rating for players (classes 12-20: resilience is in the Инстинкт of the target)
+    if (!allodsLuck)
+        Unit::ApplyResilience(victim, &crit, nullptr, false, attackType != RANGED_ATTACK ? CR_CRIT_TAKEN_MELEE : CR_CRIT_TAKEN_RANGED);
 
     // Apply crit chance from defence skill
     if (!allodsLuck)
