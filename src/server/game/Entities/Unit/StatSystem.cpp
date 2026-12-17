@@ -26,6 +26,7 @@
 #include "SpellMgr.h"
 #include "Unit.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <vector>
@@ -1483,7 +1484,7 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
 // ===== WoW+Allods: stats of classes 12-20 like in Allods =====
 // Formulas of the Allods 4.0 server (gameMechanics.jar: StatBaseFormulas, formulas.b, world.p), user decisions 2026-12-17:
-//  - Сила: the weapon damage x Strength / base Strength of the character (Allods: damage proportional to Strength);
+//  - Сила: the weapon damage x weapon factor of the level x Strength / reference of the level (AllodsStrengthMultiplier);
 //    attack power from items and auras adds on top, Strength itself gives none;
 //  - Ловкость = Agility, against the Проворство of the target (WoW base Agility of its level);
 //  - Удача = Allods level budget raised by the crit rating + hit rating / 2, against the Инстинкт of the target (budget
@@ -1539,10 +1540,35 @@ float Player::AllodsTargetHardiness(Unit const* victim)
     return AllodsBudget(victim->GetLevel());
 }
 
+// WoW+Allods (user 2026-12-18): Сила multiplies the damage like in Allods (Strength / reference of the level: 20 at level 1,
+// 33 at 80, x60 in the best gear at the level cap), the weapon damage is scaled down by a factor of the level so that in the
+// gear of its level the hit is ~x2 of the weapon (x2.2 at level 80, attack power from items adds on top), x1.15 at level 1
+// (23 Strength). Built from the database (2026-12-18): Human Warrior base stats + median Strength of the gear of a level.
+static constexpr std::array<float, 80> ALLODS_STRENGTH_REF = {
+    20.00f, 20.14f, 20.14f, 20.28f, 20.42f, 20.56f, 20.56f, 20.70f, 20.84f, 20.84f,
+    20.98f, 21.12f, 21.26f, 21.40f, 21.40f, 21.54f, 21.68f, 21.82f, 21.96f, 22.10f,
+    22.10f, 22.24f, 22.38f, 22.52f, 22.66f, 22.80f, 22.94f, 23.08f, 23.22f, 23.35f,
+    23.49f, 23.63f, 23.77f, 23.91f, 24.05f, 24.19f, 24.33f, 24.47f, 24.61f, 24.75f,
+    25.03f, 25.17f, 25.31f, 25.45f, 25.59f, 25.73f, 26.01f, 26.15f, 26.29f, 26.43f,
+    26.71f, 26.85f, 26.99f, 27.27f, 27.41f, 27.55f, 27.83f, 27.97f, 28.25f, 28.39f,
+    28.53f, 28.81f, 28.95f, 29.23f, 29.51f, 29.65f, 29.92f, 30.06f, 30.34f, 30.62f,
+    30.76f, 31.04f, 31.32f, 31.46f, 31.74f, 32.02f, 32.30f, 32.44f, 32.72f, 33.00f
+};
+static constexpr std::array<float, 80> ALLODS_WEAPON_FACTOR = {
+    1.0000f, 0.9375f, 0.8810f, 0.8401f, 0.7828f, 0.7565f, 0.7290f, 0.7098f, 0.6931f, 0.6741f,
+    0.6104f, 0.5704f, 0.5376f, 0.5034f, 0.4781f, 0.4593f, 0.4430f, 0.4245f, 0.4124f, 0.3981f,
+    0.3897f, 0.3841f, 0.3754f, 0.3703f, 0.3625f, 0.3579f, 0.3507f, 0.3465f, 0.3399f, 0.3336f,
+    0.3263f, 0.3172f, 0.3108f, 0.3027f, 0.2951f, 0.2880f, 0.2829f, 0.2765f, 0.2705f, 0.2647f,
+    0.2641f, 0.2606f, 0.2572f, 0.2540f, 0.2509f, 0.2479f, 0.2463f, 0.2435f, 0.2408f, 0.2381f,
+    0.2287f, 0.2190f, 0.2102f, 0.2032f, 0.1951f, 0.1883f, 0.1830f, 0.1771f, 0.1720f, 0.1670f,
+    0.1606f, 0.1551f, 0.1497f, 0.1451f, 0.1412f, 0.1366f, 0.1332f, 0.1291f, 0.1262f, 0.1232f,
+    0.1112f, 0.1022f, 0.0947f, 0.0881f, 0.0828f, 0.0783f, 0.0744f, 0.0708f, 0.0678f, 0.0652f
+};
+
 float Player::AllodsStrengthMultiplier() const
 {
-    float base = GetCreateStat(STAT_STRENGTH);
-    return base > 0.0f ? std::max(GetStat(STAT_STRENGTH), 0.0f) / base : 1.0f;
+    std::size_t index = std::clamp<std::size_t>(GetLevel(), 1, ALLODS_STRENGTH_REF.size()) - 1;
+    return ALLODS_WEAPON_FACTOR[index] * std::max(GetStat(STAT_STRENGTH), 0.0f) / ALLODS_STRENGTH_REF[index];
 }
 
 float Player::AllodsDexterity(WeaponAttackType /*attType*/) const

@@ -1745,7 +1745,7 @@ public:
     // WoW+Allods: classes 12-20 have no WoW class, racial or visible general abilities
     [[nodiscard]] bool IsAllodsClassForbiddenSpell(uint32 spellId) const;
     // WoW+Allods: stats of classes 12-20 work like the Allods ones (formulas of the Allods server, StatSystem.cpp)
-    [[nodiscard]] float AllodsStrengthMultiplier() const;                    // weapon damage x Strength / base Strength
+    [[nodiscard]] float AllodsStrengthMultiplier() const;                    // weapon damage x weapon factor x Strength / reference of the level
     [[nodiscard]] float AllodsDexterity(WeaponAttackType attType) const;     // Ловкость: Agility
     [[nodiscard]] float AllodsLuck(WeaponAttackType attType) const;          // Удача: Allods level budget, crit rating + hit rating / 2 raise it
     [[nodiscard]] float AllodsHardiness() const;                             // Инстинкт: Allods level budget, Stamina from items and resilience raise it
