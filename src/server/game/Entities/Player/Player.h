@@ -1744,6 +1744,18 @@ public:
     [[nodiscard]] bool IsAllodsForbiddenRank(uint32 spellId) const;
     // WoW+Allods: classes 12-20 have no WoW class, racial or visible general abilities
     [[nodiscard]] bool IsAllodsClassForbiddenSpell(uint32 spellId) const;
+    // WoW+Allods: stats of classes 12-20 work like the Allods ones (formulas of the Allods server, StatSystem.cpp)
+    [[nodiscard]] float AllodsStrengthMultiplier() const;                    // weapon damage x Strength / base Strength
+    [[nodiscard]] float AllodsDexterity(WeaponAttackType attType) const;     // Ловкость: Agility + hit rating / 2
+    [[nodiscard]] float AllodsLuck(WeaponAttackType attType) const;          // Удача: Allods level budget, crit rating raises it
+    [[nodiscard]] float AllodsHardiness() const;                             // Инстинкт: Allods level budget, expertise raises it
+    [[nodiscard]] float AllodsDodgePct(Unit const* victim, WeaponAttackType attType) const; // chance of the target to dodge
+    // crit chance and the chance of a glancing hit (half damage) when the hit is not a crit, both in %
+    void AllodsCritAndGlance(Unit const* victim, WeaponAttackType attType, float& critPct, float& glancePct) const;
+    [[nodiscard]] static float AllodsBudget(uint8 level);                   // Allods stat budget of a level (Удача, Инстинкт)
+    [[nodiscard]] static float AllodsBaseAgility(uint8 level);              // WoW base Agility of a level (Проворство of mobs)
+    [[nodiscard]] static float AllodsTargetAgility(Unit const* victim);     // Проворство of a target
+    [[nodiscard]] static float AllodsTargetHardiness(Unit const* victim);   // Инстинкт of a target
     bool m_allodsSubclass = false;
     // WoW+Allods: «Атака» spells - one melee + one ranged variant, icon chosen by the weapon in hand
     void AllodsUpdateAttackSpells();

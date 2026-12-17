@@ -1635,6 +1635,14 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
 
                     damage = crit_bonus + damage;
                 }
+                else if (IsPlayer() && ToPlayer()->IsAllodsClass() && (damageSchoolMask & SPELL_SCHOOL_MASK_NORMAL))
+                {
+                    // WoW+Allods: glancing hit of classes 12-20 (Allods «неудачный удар»): half damage
+                    float allodsCrit = 0.0f, allodsGlance = 0.0f;
+                    ToPlayer()->AllodsCritAndGlance(victim, attackType, allodsCrit, allodsGlance);
+                    if (allodsGlance > 0.0f && roll_chance_f(allodsGlance))
+                        damage /= 2;
+                }
 
                 // Spell weapon based damage CAN BE crit & blocked at same time
                 if (blocked)
@@ -3555,13 +3563,25 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
 
         if (canDodge)
         {
-            int32 dodgeChance = int32(victim->GetUnitDodgeChance() * 100.0f) - aSkillDiff * 4;
-            dodgeChance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE) * 100;
-            dodgeChance = int32(float(dodgeChance) * GetTotalAuraMultiplier(SPELL_AURA_MOD_ENEMY_DODGE));
-            dodgeChance -= aExpertise;
-            float minDodge = IsAllodsClassAttacker(this) && Player::IsAllodsAttackSpell(spellInfo->Id)
-                ? ALLODS_CLASS_ATTACK_MIN_DODGE_PCT : ALLODS_MIN_DODGE_PCT;
-            dodgeChance = std::max(dodgeChance, int32(minDodge * 100.0f));
+            int32 dodgeChance;
+            if (IsPlayer() && ToPlayer()->IsAllodsClass())
+            {
+                // WoW+Allods (user 2026-12-17): classes 12-20 - Ловкость against the Проворство of the target (Allods
+                // formula), plus the dodge auras of the target (Evasion...); no minimum, expertise does not count
+                dodgeChance = int32((ToPlayer()->AllodsDodgePct(victim, aType) + victim->GetTotalAuraModifier(SPELL_AURA_MOD_DODGE_PERCENT)) * 100.0f);
+                dodgeChance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE) * 100;
+                dodgeChance = std::max(int32(float(dodgeChance) * GetTotalAuraMultiplier(SPELL_AURA_MOD_ENEMY_DODGE)), 0);
+            }
+            else
+            {
+                dodgeChance = int32(victim->GetUnitDodgeChance() * 100.0f) - aSkillDiff * 4;
+                dodgeChance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE) * 100;
+                dodgeChance = int32(float(dodgeChance) * GetTotalAuraMultiplier(SPELL_AURA_MOD_ENEMY_DODGE));
+                dodgeChance -= aExpertise;
+                float minDodge = IsAllodsClassAttacker(this) && Player::IsAllodsAttackSpell(spellInfo->Id)
+                    ? ALLODS_CLASS_ATTACK_MIN_DODGE_PCT : ALLODS_MIN_DODGE_PCT;
+                dodgeChance = std::max(dodgeChance, int32(minDodge * 100.0f));
+            }
             tmp += dodgeChance;
             if (roll < tmp)
                 return SPELL_MISS_DODGE;
@@ -3899,6 +3919,16 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
        return GetGUID() == aurEff->GetCasterGUID();
     });
 
+    // WoW+Allods (user 2026-12-17): classes 12-20 - Удача against the Инстинкт of the target (Allods formula); the level
+    // difference is in the budgets, so no defense skill difference
+    bool const allodsLuck = IsPlayer() && ToPlayer()->IsAllodsClass();
+    if (allodsLuck)
+    {
+        float allodsCrit = 0.0f, allodsGlance = 0.0f;
+        ToPlayer()->AllodsCritAndGlance(victim, attackType, allodsCrit, allodsGlance);
+        crit += allodsCrit;
+    }
+
     // reduce crit chance from Rating for players
     if (attackType != RANGED_ATTACK)
         Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_MELEE);
@@ -3906,7 +3936,8 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
         Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_RANGED);
 
     // Apply crit chance from defence skill
-    crit += GetCritChanceFromSkillDiff(victim);
+    if (!allodsLuck)
+        crit += GetCritChanceFromSkillDiff(victim);
 
     // xinef: SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE should be calculated at the end
     crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
@@ -9417,8 +9448,16 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
                 else
                     Unit::ApplyResilience(this, &crit_chance, nullptr, false, CR_CRIT_TAKEN_RANGED);
 
+                // WoW+Allods (user 2026-12-17): abilities of classes 12-20 - Удача of the caster against the Инстинкт of
+                // this target (Allods formula); the level difference is in the budgets, so no defense skill difference
+                if (caster && caster->IsPlayer() && caster->ToPlayer()->IsAllodsClass())
+                {
+                    float allodsCrit = 0.0f, allodsGlance = 0.0f;
+                    caster->ToPlayer()->AllodsCritAndGlance(this, attackType, allodsCrit, allodsGlance);
+                    crit_chance += allodsCrit;
+                }
                 // Apply crit chance from defence skill
-                if (caster)
+                else if (caster)
                     crit_chance += caster->GetCritChanceFromSkillDiff(this);
 
                 break;

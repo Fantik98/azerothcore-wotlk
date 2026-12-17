@@ -17,6 +17,7 @@
 
 #include "Config.h"
 #include "Creature.h"
+#include "ObjectMgr.h"
 #include "Pet.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -24,6 +25,8 @@
 #include "SpellAuraEffects.h"
 #include "SpellMgr.h"
 #include "Unit.h"
+#include <algorithm>
+#include <cmath>
 
 inline bool _ModifyUInt32(bool apply, uint32& baseValue, int32& amount)
 {
@@ -129,7 +132,8 @@ bool Player::UpdateStats(Stats stat)
     if (stat == STAT_STRENGTH)
     {
         UpdateAttackPowerAndDamage(false);
-        if (HasAuraTypeWithMiscvalue(SPELL_AURA_MOD_RANGED_ATTACK_POWER_OF_STAT_PERCENT, stat))
+        // WoW+Allods: Strength of classes 12-20 multiplies the ranged weapon damage too
+        if (IsAllodsClass() || HasAuraTypeWithMiscvalue(SPELL_AURA_MOD_RANGED_ATTACK_POWER_OF_STAT_PERCENT, stat))
             UpdateAttackPowerAndDamage(true);
     }
     else if (stat == STAT_AGILITY)
@@ -272,7 +276,8 @@ void Player::UpdateArmor()
 
     float value = GetFlatModifierValue(unitMod, BASE_VALUE);   // base armor (from items)
     value *= GetPctModifierValue(unitMod, BASE_PCT);           // armor percent from items
-    value += GetStat(STAT_AGILITY) * 2.0f;                             // armor bonus from stats
+    if (!IsAllodsClass())                                       // WoW+Allods: Agility of classes 12-20 is the Allods Ловкость only
+        value += GetStat(STAT_AGILITY) * 2.0f;                         // armor bonus from stats
     value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
 
     //add dynamic flat mods
@@ -487,6 +492,11 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
         }
     }
 
+    // WoW+Allods: classes 12-20 have no base attack power (level, Strength, Agility): Strength multiplies the weapon
+    // damage (CalculateMinMaxDamage), Agility is the Allods Ловкость; attack power of items and auras adds on top
+    if (IsAllodsClass())
+        val2 = 0.0f;
+
     SetStatFlatModifier(unitMod, BASE_VALUE, val2);
 
     float base_attPower  = GetFlatModifierValue(unitMod, BASE_VALUE) * GetPctModifierValue(unitMod, BASE_PCT);
@@ -611,6 +621,14 @@ void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bo
         weaponMaxDamage += GetAmmoDPS() * attackSpeedMod;
     }
 
+    // WoW+Allods: classes 12-20 - the weapon damage grows with Strength like in Allods (attack power adds on top)
+    if (IsAllodsClass())
+    {
+        float strengthMult = AllodsStrengthMultiplier();
+        weaponMinDamage *= strengthMult;
+        weaponMaxDamage *= strengthMult;
+    }
+
     minDamage = ((weaponMinDamage + baseValue) * basePct + totalValue) * totalPct;
     maxDamage = ((weaponMaxDamage + baseValue) * basePct + totalValue) * totalPct;
 
@@ -685,6 +703,10 @@ void Player::UpdateCritPercentage(WeaponAttackType attType)
     float value = GetBaseModValue(modGroup, FLAT_MOD) + GetBaseModValue(modGroup, PCT_MOD) + GetRatingBonusValue(cr);
     // Modify crit from weapon skill and maximized defense skill of same level victim difference
     value += (int32(GetWeaponSkillValue(attType)) - int32(GetMaxSkillValueForLevel())) * 0.04f;
+    // WoW+Allods: classes 12-20 - only the crit auras here; Удача (crit rating) against the target's Инстинкт
+    // is added when the attack rolls (Unit::SpellTakenCritChance)
+    if (IsAllodsClass())
+        value = GetBaseModValue(modGroup, FLAT_MOD);
 
     if (sConfigMgr->GetOption<bool>("Stats.Limits.Enable", false))
     {
@@ -697,7 +719,7 @@ void Player::UpdateCritPercentage(WeaponAttackType attType)
 
 void Player::UpdateAllCritPercentages()
 {
-    float value = GetMeleeCritFromAgility();
+    float value = IsAllodsClass() ? 0.0f : GetMeleeCritFromAgility(); // WoW+Allods: no crit from Agility for classes 12-20
 
     SetBaseModPctValue(CRIT_PERCENTAGE, value);
     SetBaseModPctValue(OFFHAND_CRIT_PERCENTAGE, value);
@@ -1399,4 +1421,106 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
     SetStatFloatValue(UNIT_FIELD_MINDAMAGE, mindamage);
     SetStatFloatValue(UNIT_FIELD_MAXDAMAGE, maxdamage);
+}
+
+// ===== WoW+Allods: stats of classes 12-20 like in Allods =====
+// Formulas of the Allods 4.0 server (gameMechanics.jar: StatBaseFormulas, formulas.b, world.p), user decisions 2026-12-17:
+//  - Сила: the weapon damage x Strength / base Strength of the character (Allods: damage proportional to Strength);
+//    attack power from items and auras adds on top, Strength itself gives none;
+//  - Ловкость = Agility + hit rating / 2, against the Проворство of the target (WoW base Agility of its level);
+//  - Удача = Allods level budget raised by the crit rating, against the Инстинкт of the target (budget of its level,
+//    a player: raised by expertise); crit x2 and glancing hit x0.5 like in Allods;
+//  - armor penetration rating works as in WoW (percent of armor ignored, from 0).
+// A point weighs less every level: the base values grow with the level.
+
+// WoW crit (expertise) percent that raises Удача (Инстинкт) by one budget: 500 crit rating at level 80 (10.9 %)
+// gives Удача 1.35 x the budget of the target = ~37 % crit, user target at the level cap: 35-40 %
+static constexpr float ALLODS_LUCK_PCT_PER_BUDGET = 31.0f;
+// Ловкость points from one point of hit rating (user: 2 points of hit = 1 Ловкость)
+static constexpr float ALLODS_DEXTERITY_PER_HIT_RATING = 0.5f;
+// WoW dodge percent of a player that adds one base Agility to his Проворство
+static constexpr float ALLODS_DODGE_PCT_PER_BASE = 8.0f;
+
+float Player::AllodsBudget(uint8 level)
+{
+    // StatBaseFormulas.n: 6.25 * sqrt(10) * sqrt(1.14 ^ (level - 1))
+    return 6.25f * std::sqrt(10.0f) * std::sqrt(std::pow(1.14f, float(std::max<int32>(level, 1) - 1)));
+}
+
+float Player::AllodsBaseAgility(uint8 level)
+{
+    PlayerLevelInfo info;
+    sObjectMgr->GetPlayerLevelInfo(RACE_HUMAN, CLASS_WARRIOR, std::max<uint8>(level, 1), &info);
+    return std::max<float>(info.stats[STAT_AGILITY], 1.0f);
+}
+
+float Player::AllodsTargetAgility(Unit const* victim)
+{
+    // A player: the WoW dodge chance (agility, dodge rating, defense; without dodge auras, they are added to the roll)
+    // raises the Проворство: dodge 8 % = 2 x base. The Allods dodge formula never goes over 33 %, so tanks with
+    // 25-30 % WoW dodge are hard to hit but not immune, damage dealers and healers (5-10 %) are not defenceless.
+    float agility = AllodsBaseAgility(victim->GetLevel());
+    if (victim->IsPlayer())
+    {
+        float dodge = victim->GetUnitDodgeChance() - victim->GetTotalAuraModifier(SPELL_AURA_MOD_DODGE_PERCENT);
+        agility *= 1.0f + std::max(dodge, 0.0f) / ALLODS_DODGE_PCT_PER_BASE;
+    }
+    return agility;
+}
+
+float Player::AllodsTargetHardiness(Unit const* victim)
+{
+    if (Player const* player = victim->ToPlayer())
+        return player->AllodsHardiness();
+    return AllodsBudget(victim->GetLevel());
+}
+
+float Player::AllodsStrengthMultiplier() const
+{
+    float base = GetCreateStat(STAT_STRENGTH);
+    return base > 0.0f ? std::max(GetStat(STAT_STRENGTH), 0.0f) / base : 1.0f;
+}
+
+float Player::AllodsDexterity(WeaponAttackType attType) const
+{
+    CombatRating cr = attType == RANGED_ATTACK ? CR_HIT_RANGED : CR_HIT_MELEE;
+    float hitRating = float(GetUInt32Value(static_cast<uint16>(PLAYER_FIELD_COMBAT_RATING_1) + cr));
+    return std::max(GetStat(STAT_AGILITY), 0.0f) + hitRating * ALLODS_DEXTERITY_PER_HIT_RATING;
+}
+
+float Player::AllodsLuck(WeaponAttackType attType) const
+{
+    CombatRating cr = attType == RANGED_ATTACK ? CR_CRIT_RANGED : CR_CRIT_MELEE;
+    return AllodsBudget(GetLevel()) * (1.0f + GetRatingBonusValue(cr) / ALLODS_LUCK_PCT_PER_BUDGET);
+}
+
+float Player::AllodsHardiness() const
+{
+    // expertise rating -> expertise points -> percent (4 points = 1 %)
+    return AllodsBudget(GetLevel()) * (1.0f + GetRatingBonusValue(CR_EXPERTISE) / 4.0f / ALLODS_LUCK_PCT_PER_BUDGET);
+}
+
+float Player::AllodsDodgePct(Unit const* victim, WeaponAttackType attType) const
+{
+    // formulas.b.b: 1.5 * c(dex / agi) / 3.8, c(x) = 0.39316 / (0.53 * x^3.1 + 0.47)
+    float ratio = AllodsDexterity(attType) / std::max(AllodsTargetAgility(victim), 1.0f);
+    float c = 0.39316f / (0.53f * std::pow(ratio, 3.1f) + 0.47f);
+    return std::clamp(1.5f * c / 3.8f, 0.0f, 1.0f) * 100.0f;
+}
+
+void Player::AllodsCritAndGlance(Unit const* victim, WeaponAttackType attType, float& critPct, float& glancePct) const
+{
+    // world.p.a: crit f7 = 1 / (1.1 * hard / prec) - 0.8, glancing f12 = 1 / (3.3 - 1.1 * min(hard / prec, 2.95)) - 0.35,
+    // the overlap f15 taken from both; two rolls, when both succeed the bigger chance wins
+    float prec = std::max(AllodsLuck(attType), 0.01f);
+    float hard = std::max(AllodsTargetHardiness(victim), 0.01f);
+    float f7 = std::clamp(prec / (1.1f * hard) - 0.8f, 0.0f, 1.0f);
+    float f12 = std::clamp(1.0f / (3.3f - 1.1f * std::min(hard / prec, 2.95f)) - 0.35f, 0.0f, 1.0f);
+    float f15 = std::min({ f12 / 8.0f + f7 / 8.0f, f7, f12 });
+    float crit = f7 - f15;
+    float glance = f12 - f15;
+    float pCrit = crit * (1.0f - glance) + (crit >= glance ? crit * glance : 0.0f);
+    float pGlance = glance * (1.0f - crit) + (glance > crit ? crit * glance : 0.0f);
+    critPct = pCrit * 100.0f;
+    glancePct = pCrit < 1.0f ? pGlance / (1.0f - pCrit) * 100.0f : 0.0f;
 }

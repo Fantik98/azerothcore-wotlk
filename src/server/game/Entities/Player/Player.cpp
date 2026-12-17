@@ -5530,6 +5530,14 @@ void Player::GetDodgeFromAgility(float& diminishing, float& nondiminishing)
     float base_agility = GetCreateStat(STAT_AGILITY) * GetPctModifierValue(UnitMods(UNIT_MOD_STAT_START + AsUnderlyingType(STAT_AGILITY)), BASE_PCT);
     float bonus_agility = GetStat(STAT_AGILITY) - base_agility;
 
+    // WoW+Allods: Agility of classes 12-20 is the Allods Ловкость only, no dodge from it
+    if (IsAllodsClass())
+    {
+        diminishing = 0.0f;
+        nondiminishing = 100.0f * dodge_base[statClass - 1];
+        return;
+    }
+
     // calculate diminishing (green in char screen) and non-diminishing (white) contribution
     diminishing = 100.0f * bonus_agility * dodgeRatio->ratio * crit_to_dodge[statClass - 1];
     nondiminishing = 100.0f * (dodge_base[statClass - 1] + base_agility * dodgeRatio->ratio * crit_to_dodge[statClass - 1]);
