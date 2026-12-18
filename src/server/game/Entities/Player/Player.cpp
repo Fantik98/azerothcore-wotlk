@@ -758,6 +758,30 @@ bool Player::Create(ObjectGuid::LowType guidlow, CharacterCreateInfo* createInfo
     }
     // all item positions resolved
 
+    // WoW+Allods: classes 12-20 know their start spells and have them on the action bar already at creation (also when
+    // PlayerStart.CustomSpells is off). They are saved with the character and come with the first login packets: buttons
+    // sent later, after the client has created the character, stay empty there. «Атака» / «Прицельный выстрел» are
+    // learned in the variant of the equipped weapon, so this runs after the items.
+    if (IsAllodsClass())
+    {
+        for (uint32 spellId : info->customSpells)
+            if (!IsAllodsAttackSpell(spellId) && sSpellMgr->GetSpellInfo(spellId) && !HasSpell(spellId))
+                addSpell(spellId, SPEC_MASK_ALL, true);
+        AllodsUpdateAttackSpells();
+
+        for (PlayerCreateInfoAction const& startAction : info->action)
+        {
+            uint32 id = startAction.action;
+            if (startAction.type == ACTION_BUTTON_SPELL && IsAllodsAttackSpell(id))
+            {
+                bool const ranged = std::find(ALLODS_RANGED_ATTACKS.begin(), ALLODS_RANGED_ATTACKS.end(), id) != ALLODS_RANGED_ATTACKS.end();
+                id = GetAllodsAttackSpell(ranged ? RANGED_ATTACK : BASE_ATTACK);
+            }
+            if (!id || !addActionButton(startAction.button, id, startAction.type))
+                LOG_ERROR("server", "ALLODS start bar: {} not put on button {} of {}", startAction.action, startAction.button, GetName());
+        }
+    }
+
     // ensure player starts with full health
     UpdateAllStats();
     SetFullHealth();
