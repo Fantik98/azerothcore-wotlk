@@ -3353,6 +3353,12 @@ static void AllodsSetAttackVariant(Player* player, std::array<uint32, N> const& 
     data << uint32(current);
     data << uint32(wanted);
     player->SendDirectMessage(&data);
+
+    // Up to level 10 the client also puts the new spell into the first free slot of the main bar (WoW.exe 0x542D5A, help
+    // for beginners) and tells the server so. Send the real bar right after the swap: the client clears the extra slot
+    // again and reports that too, so nothing is left in the database.
+    if (player->GetLevel() <= 10)
+        player->SendActionButtons(1);
 }
 
 void Player::AllodsUpdateAttackSpells()
