@@ -202,6 +202,19 @@ void WorldSession::HandleAutoEquipItemOpcode(WorldPackets::Item::AutoEquipItem& 
         return;
     }
 
+    // Restore enchantments
+    if (pDstItem)
+        _player->ApplyEnchantment(pDstItem, true);
+
+    // WoW+Allods: CanEquipItem may choose the other hand (mod-allods CheckEquip), the item there is the one to replace;
+    // without this the new weapon was added to the count of the one in the hand
+    if (dest == src)
+    {
+        _player->SendEquipError(EQUIP_ERR_ITEM_CANT_BE_EQUIPPED, pSrcItem);
+        return;
+    }
+    pDstItem = _player->GetItemByPos(dest);
+
     if (!pDstItem)                                         // empty slot, simple case
     {
         _player->RemoveItem(packet.SourceBag, packet.SourceSlot, true);
@@ -210,9 +223,6 @@ void WorldSession::HandleAutoEquipItemOpcode(WorldPackets::Item::AutoEquipItem& 
     }
     else                                                    // have currently equipped item, not simple case
     {
-        // Restore enchantments
-        _player->ApplyEnchantment(pDstItem, true);
-
         uint8 dstbag = pDstItem->GetBagSlot();
         uint8 dstslot = pDstItem->GetSlot();
 
