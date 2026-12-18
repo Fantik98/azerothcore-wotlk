@@ -202,19 +202,6 @@ void WorldSession::HandleAutoEquipItemOpcode(WorldPackets::Item::AutoEquipItem& 
         return;
     }
 
-    // Restore enchantments
-    if (pDstItem)
-        _player->ApplyEnchantment(pDstItem, true);
-
-    // WoW+Allods: CanEquipItem may choose the other hand (mod-allods CheckEquip), the item there is the one to replace;
-    // without this the new weapon was added to the count of the one in the hand
-    if (dest == src)
-    {
-        _player->SendEquipError(EQUIP_ERR_ITEM_CANT_BE_EQUIPPED, pSrcItem);
-        return;
-    }
-    pDstItem = _player->GetItemByPos(dest);
-
     if (!pDstItem)                                         // empty slot, simple case
     {
         _player->RemoveItem(packet.SourceBag, packet.SourceSlot, true);
@@ -223,6 +210,9 @@ void WorldSession::HandleAutoEquipItemOpcode(WorldPackets::Item::AutoEquipItem& 
     }
     else                                                    // have currently equipped item, not simple case
     {
+        // Restore enchantments
+        _player->ApplyEnchantment(pDstItem, true);
+
         uint8 dstbag = pDstItem->GetBagSlot();
         uint8 dstslot = pDstItem->GetSlot();
 
@@ -328,12 +318,6 @@ void WorldSession::HandleDestroyItemOpcode(WorldPackets::Item::DestroyItem& pack
     {
         _player->DestroyItem(packet.Bag, packet.Slot, true);
     }
-
-    // WoW+Allods: the other hand item of a broken pair goes to the bags, or is destroyed too when they are full
-    // (the client warns about it before; mod-allods)
-    if (packet.Bag == INVENTORY_SLOT_BAG_0 && (packet.Slot == EQUIPMENT_SLOT_MAINHAND || packet.Slot == EQUIPMENT_SLOT_OFFHAND)
-        && Player::s_allodsHandsUpdate && _player->IsAllodsClass())
-        Player::s_allodsHandsUpdate(_player, true);
     _player->SendQuestGiverStatusMultiple();
 }
 

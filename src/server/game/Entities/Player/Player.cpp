@@ -160,7 +160,6 @@ static uint32 copseReclaimDelay[MAX_DEATH_COUNT] = { 30, 60, 120 };
 #pragma warning(disable:4355)
 #endif
 Player::AllodsEquipCheck Player::s_allodsEquipCheck = nullptr;
-Player::AllodsSwapCheck Player::s_allodsSwapCheck = nullptr;
 Player::AllodsHandsUpdate Player::s_allodsHandsUpdate = nullptr;
 
 Player::Player(WorldSession* session): Unit(), m_mover(this), _cinematicMgr(*this)
@@ -12742,7 +12741,7 @@ void Player::AutoUnequipOffhandIfNeed(bool force /*= false*/)
     // WoW+Allods: the hand rules of the Allods classes decide what leaves the hands (mod-allods)
     if (s_allodsHandsUpdate && IsAllodsClass())
     {
-        s_allodsHandsUpdate(this, false);
+        s_allodsHandsUpdate(this);
         return;
     }
 

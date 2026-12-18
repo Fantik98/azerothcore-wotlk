@@ -1949,7 +1949,7 @@ InventoryResult Player::CanEquipItem(uint8 slot, uint16& dest, Item* pItem, bool
             // WoW+Allods: weapon, hand and armor rules of the Allods classes (mod-allods)
             if (s_allodsEquipCheck)
             {
-                res = s_allodsEquipCheck(this, pItem, slot, eslot, swap, not_loading);
+                res = s_allodsEquipCheck(this, pItem, eslot, swap, not_loading);
                 if (res != EQUIP_ERR_OK)
                     return res;
             }
@@ -3693,17 +3693,6 @@ void Player::SwapItem(uint16 src, uint16 dst)
             return;
         }
         isUnequipingItem = true;
-    }
-
-    // WoW+Allods: hand rules of the Allods classes (mod-allods)
-    if (s_allodsSwapCheck)
-    {
-        InventoryResult msg = s_allodsSwapCheck(this, src, dst);
-        if (msg != EQUIP_ERR_OK)
-        {
-            SendEquipError(msg, pSrcItem, pDstItem);
-            return;
-        }
     }
 
     // anti-wpe
