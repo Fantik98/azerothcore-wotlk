@@ -5714,6 +5714,7 @@ void Player::SetRegularAttackTime()
         else
             SetAttackTime(WeaponAttackType(i), BASE_ATTACK_TIME);  // If there is no weapon reset attack time to base (might have been changed from forms)
     }
+    AllodsUpdateWeaponPair(); // WoW+Allods
 }
 
 void Player::ModifySkillBonus(uint32 skillid, int32 val, bool talent)
@@ -7421,6 +7422,10 @@ void Player::_ApplyWeaponDamage(uint8 slot, ItemTemplate const* proto, ScalingSt
 
     if (CanModifyStats() && (GetWeaponDamageRange(attType, MAXDAMAGE) || proto->Delay))
         UpdateDamagePhysical(attType);
+
+    // WoW+Allods: two one-handers strike as one weapon
+    if (attType == BASE_ATTACK || attType == OFF_ATTACK)
+        AllodsUpdateWeaponPair(apply ? nullptr : GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
 }
 
 void Player::CastAllObtainSpells()

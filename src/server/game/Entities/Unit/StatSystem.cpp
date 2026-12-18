@@ -680,6 +680,10 @@ void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bo
         weaponMaxDamage += GetAmmoDPS() * attackSpeedMod;
     }
 
+    // WoW+Allods: two one-handers strike as one weapon
+    if (attType == BASE_ATTACK && GetAllodsPairDelay() && CanUseAttackType(attType))
+        AllodsPairDamage(weaponMinDamage, weaponMaxDamage);
+
     // WoW+Allods: classes 12-20 - the weapon damage grows with Strength like in Allods (attack power adds on top)
     if (IsAllodsClass())
     {
@@ -1569,6 +1573,71 @@ float Player::AllodsStrengthMultiplier() const
 {
     std::size_t index = std::clamp<std::size_t>(GetLevel(), 1, ALLODS_STRENGTH_REF.size()) - 1;
     return ALLODS_WEAPON_FACTOR[index] * std::max(GetStat(STAT_STRENGTH), 0.0f) / ALLODS_STRENGTH_REF[index];
+}
+
+// Two one-handers of classes 12-20 (user 2026-12-19). In Allods a pair is one weapon without off-hand strikes; its DPS is
+// that of a two-hander = 4/3 of a lone one-hander (DressSlot.getSlotMult 1.0 / 0.75; WoW items have nearly the same ratio
+// of two-handers to one-handers, 1.30). Its speed depends on the weapon type (ItemClass PairOf..., sec): swords and maces
+// 2.0, axes 1.8, fists 1.2, daggers 1.0. Different types: the average, as the Allods pair sword + dagger (1.5).
+// DPS of the pair = 4/3 x the average DPS of the two weapons. The main hand attack time and damage are set to those of
+// the pair, so everything that uses them (abilities, energy cost, cooldowns, character window) follows.
+// Mirrored in AllodsTempo.lua.
+static constexpr float ALLODS_PAIR_DPS = 4.0f / 3.0f;
+
+static uint32 AllodsPairTypeDelay(Item const* weapon)
+{
+    if (!weapon || !weapon->GetTemplate()->Delay || weapon->GetTemplate()->InventoryType == INVTYPE_2HWEAPON)
+        return 0;
+    switch (weapon->GetTemplate()->SubClass)
+    {
+        case ITEM_SUBCLASS_WEAPON_SWORD:
+        case ITEM_SUBCLASS_WEAPON_MACE:   return 2000;
+        case ITEM_SUBCLASS_WEAPON_AXE:    return 1800;
+        case ITEM_SUBCLASS_WEAPON_FIST:   return 1200;
+        case ITEM_SUBCLASS_WEAPON_DAGGER: return 1000;
+        default:                          return 0;
+    }
+}
+
+void Player::AllodsUpdateWeaponPair(Item const* leaving /*= nullptr*/)
+{
+    if (!IsAllodsClass())
+        return;
+
+    Item const* right = GetWeaponForAttack(BASE_ATTACK, true);
+    Item const* left = GetWeaponForAttack(OFF_ATTACK, true);
+    if (right == leaving)
+        right = nullptr;
+    if (left == leaving)
+        left = nullptr;
+
+    uint32 const rightDelay = AllodsPairTypeDelay(right);
+    uint32 const leftDelay = AllodsPairTypeDelay(left);
+    uint32 const before = m_allodsPairDelay;
+    m_allodsPairDelay = rightDelay && leftDelay ? (rightDelay + leftDelay) / 2 : 0;
+    if (!m_allodsPairDelay && !before)
+        return;
+
+    if (m_allodsPairDelay)
+        SetAttackTime(BASE_ATTACK, m_allodsPairDelay);
+    else if (!IsInFeralForm())
+        SetAttackTime(BASE_ATTACK, right && right->GetTemplate()->Delay ? right->GetTemplate()->Delay : BASE_ATTACK_TIME);
+
+    if (CanModifyStats())
+        UpdateDamagePhysical(BASE_ATTACK);
+}
+
+void Player::AllodsPairDamage(float& minDamage, float& maxDamage) const
+{
+    Item const* right = GetWeaponForAttack(BASE_ATTACK, true);
+    Item const* left = GetWeaponForAttack(OFF_ATTACK, true);
+    if (!right || !left || !right->GetTemplate()->Delay || !left->GetTemplate()->Delay)
+        return;
+
+    float const rightShare = ALLODS_PAIR_DPS / 2.0f * m_allodsPairDelay / right->GetTemplate()->Delay;
+    float const leftShare = ALLODS_PAIR_DPS / 2.0f * m_allodsPairDelay / left->GetTemplate()->Delay;
+    minDamage = GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE) * rightShare + GetWeaponDamageRange(OFF_ATTACK, MINDAMAGE) * leftShare;
+    maxDamage = GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE) * rightShare + GetWeaponDamageRange(OFF_ATTACK, MAXDAMAGE) * leftShare;
 }
 
 float Player::AllodsDexterity(WeaponAttackType /*attType*/) const

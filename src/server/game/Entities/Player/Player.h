@@ -1749,6 +1749,11 @@ public:
     [[nodiscard]] float AllodsDodgePct(Unit const* victim, WeaponAttackType attType) const; // chance of the target to dodge
     // crit chance and the chance of a glancing hit (half damage) when the hit is not a crit, both in %
     void AllodsCritAndGlance(Unit const* victim, WeaponAttackType attType, float& critPct, float& glancePct) const;
+    // two one-handers of classes 12-20 strike as one weapon (as a pair in Allods, StatSystem.cpp); 0 = no pair in the hands
+    [[nodiscard]] uint32 GetAllodsPairDelay() const { return m_allodsPairDelay; } // its attack time without haste, ms
+    void AllodsUpdateWeaponPair(Item const* leaving = nullptr);              // leaving: a weapon being taken off, still in its slot
+    void AllodsPairDamage(float& minDamage, float& maxDamage) const;
+    uint32 m_allodsPairDelay = 0;
     [[nodiscard]] static float AllodsBudget(uint8 level);                   // Allods stat budget of a level (Удача, Инстинкт)
     [[nodiscard]] static float AllodsBaseAgility(uint8 level);              // WoW base Agility of a level (Проворство of mobs)
     [[nodiscard]] static float AllodsTargetAgility(Unit const* victim);     // Проворство of a target
